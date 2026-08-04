@@ -46,21 +46,21 @@ go test ./...
 go build ./...
 ```
 
-## Docker Compose and health probes
+## Docker Compose и проверки состояния
 
-Copy `.env.example` to `.env` if you want to override local development ports
-or credentials, then start the complete stack:
+Скопируйте `.env.example` в `.env`, если требуется переопределить локальные
+порты или учётные данные, а затем запустите весь набор сервисов:
 
 ```sh
 docker compose up --build
 ```
 
-MySQL data is stored in the named `mysql_data` volume. The API exposes separate
-process and dependency checks:
+Данные MySQL хранятся в именованном томе `mysql_data`. API предоставляет
+отдельные проверки процесса и зависимостей:
 
-- `GET /livez` or `GET /api/v1/health/live` checks only the API process.
-- `GET /readyz` or `GET /api/v1/health/ready` checks MySQL and Redis.
+- `GET /livez` или `GET /api/v1/health/live` проверяет только процесс API.
+- `GET /readyz` или `GET /api/v1/health/ready` проверяет MySQL и Redis.
 
-Storage settings can be overridden with `APP_MYSQL_*` and `APP_REDIS_*`
-variables. See `configs/config.yaml` and `.env.example` for pool and timeout
-settings, addresses, databases, and credentials.
+Параметры хранилищ можно переопределить переменными `APP_MYSQL_*` и
+`APP_REDIS_*`. Настройки пулов и тайм-аутов, адреса, имена баз данных и учётные
+данные приведены в `configs/config.yaml` и `.env.example`.

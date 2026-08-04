@@ -9,6 +9,9 @@ migrate -path migrations -database "$MIGRATE_DATABASE_URL" up
 migrate -path migrations -database "$MIGRATE_DATABASE_URL" down
 ```
 
+Назначение добавленных индексов, обоснование порядка столбцов и воспроизводимая
+проверка планов на репрезентативных данных описаны в [INDEXES.md](INDEXES.md).
+
 Для `golang-migrate` URL подключения к MySQL имеет вид
 `mysql://user:password@tcp(host:3306)/database`. При необходимости логин и
 пароль следует закодировать согласно правилам URL.
