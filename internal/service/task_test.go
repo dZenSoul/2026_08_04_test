@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,11 +19,16 @@ type taskRepositoryStub struct {
 	listErr     error
 	authErr     error
 	updateTeam  uint64
+	createErr   error
+	updateErr   error
+	historyPage domain.HistoryPage
+	historyErr  error
+	historyArgs [2]int
 }
 
 func (r *taskRepositoryStub) Create(_ context.Context, _ uint64, input domain.CreateTask) (domain.Task, error) {
 	r.createInput = input
-	return domain.Task{TeamID: input.TeamID, Title: input.Title, Status: input.Status}, nil
+	return domain.Task{TeamID: input.TeamID, Title: input.Title, Status: input.Status}, r.createErr
 }
 func (r *taskRepositoryStub) List(_ context.Context, _ uint64, filter domain.TaskFilter) (domain.TaskPage, error) {
 	r.listFilter = filter
@@ -34,10 +40,11 @@ func (r *taskRepositoryStub) List(_ context.Context, _ uint64, filter domain.Tas
 }
 func (r *taskRepositoryStub) AuthorizeList(context.Context, uint64, uint64) error { return r.authErr }
 func (r *taskRepositoryStub) Update(context.Context, uint64, uint64, domain.UpdateTask) (domain.Task, error) {
-	return domain.Task{TeamID: r.updateTeam}, nil
+	return domain.Task{TeamID: r.updateTeam}, r.updateErr
 }
-func (*taskRepositoryStub) History(context.Context, uint64, uint64, int, int) (domain.HistoryPage, error) {
-	return domain.HistoryPage{}, nil
+func (r *taskRepositoryStub) History(_ context.Context, _, _ uint64, page, pageSize int) (domain.HistoryPage, error) {
+	r.historyArgs = [2]int{page, pageSize}
+	return r.historyPage, r.historyErr
 }
 
 func TestTaskCreateNormalizesAndDefaults(t *testing.T) {
@@ -77,15 +84,68 @@ func TestTaskRejectsInvalidStatusAndEmptyUpdate(t *testing.T) {
 	}
 }
 
+func TestTaskCreateValidationMatrix(t *testing.T) {
+	zero := uint64(0)
+	longDescription := strings.Repeat("x", 65536)
+	tests := []domain.CreateTask{
+		{Title: "work"},
+		{TeamID: 1, Title: "   "},
+		{TeamID: 1, Title: strings.Repeat("я", 256)},
+		{TeamID: 1, Title: "work", Description: &longDescription},
+		{TeamID: 1, Title: "work", AssigneeID: &zero},
+	}
+	for index, input := range tests {
+		if _, err := NewTaskService(&taskRepositoryStub{}).Create(context.Background(), 1, input); !errors.Is(err, domain.ErrValidation) {
+			t.Errorf("case %d: error = %v, want validation", index, err)
+		}
+	}
+}
+
+func TestTaskUpdateValidationAndHistory(t *testing.T) {
+	zero := uint64(0)
+	empty := " "
+	longDescription := strings.Repeat("x", 65536)
+	invalidStatus := domain.TaskStatus("invalid")
+	tests := []struct {
+		id    uint64
+		input domain.UpdateTask
+		want  error
+	}{
+		{0, domain.UpdateTask{Title: &empty}, domain.ErrNotFound},
+		{1, domain.UpdateTask{Title: &empty}, domain.ErrValidation},
+		{1, domain.UpdateTask{SetDescription: true, Description: &longDescription}, domain.ErrValidation},
+		{1, domain.UpdateTask{SetAssignee: true, AssigneeID: &zero}, domain.ErrValidation},
+		{1, domain.UpdateTask{Status: &invalidStatus}, domain.ErrValidation},
+	}
+	for index, test := range tests {
+		if _, err := NewTaskService(&taskRepositoryStub{}).Update(context.Background(), 1, test.id, test.input); !errors.Is(err, test.want) {
+			t.Errorf("case %d: error = %v, want %v", index, err, test.want)
+		}
+	}
+
+	repository := &taskRepositoryStub{historyPage: domain.HistoryPage{Total: 2}}
+	page, err := NewTaskService(repository).History(context.Background(), 1, 9, 0, 0)
+	if err != nil || page.Total != 2 || repository.historyArgs != [2]int{1, DefaultPageSize} {
+		t.Fatalf("History() = %+v, %v; args=%v", page, err, repository.historyArgs)
+	}
+	if _, err = NewTaskService(repository).History(context.Background(), 1, 0, 1, 20); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("zero task History() error = %v", err)
+	}
+	if _, err = NewTaskService(repository).History(context.Background(), 1, 9, -1, 20); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("invalid page History() error = %v", err)
+	}
+}
+
 type taskCacheStub struct {
-	page         domain.TaskPage
-	getErr       error
-	setErr       error
-	setCalls     int
-	invalidated  []uint64
-	ttl          time.Duration
-	storedFilter domain.TaskFilter
-	generation   string
+	page          domain.TaskPage
+	getErr        error
+	setErr        error
+	setCalls      int
+	invalidated   []uint64
+	ttl           time.Duration
+	storedFilter  domain.TaskFilter
+	generation    string
+	invalidateErr error
 }
 
 func (c *taskCacheStub) Get(context.Context, domain.TaskFilter) (domain.TaskPage, string, error) {
@@ -98,7 +158,13 @@ func (c *taskCacheStub) Set(_ context.Context, filter domain.TaskFilter, generat
 }
 func (c *taskCacheStub) InvalidateTeam(_ context.Context, teamID uint64) error {
 	c.invalidated = append(c.invalidated, teamID)
-	return nil
+	return c.invalidateErr
+}
+
+type cacheObserverStub struct{ events []taskcache.Event }
+
+func (o *cacheObserverStub) ObserveTaskCache(_ context.Context, event taskcache.Event, _ error) {
+	o.events = append(o.events, event)
 }
 
 func TestTaskListCacheHitSkipsRepositoryAfterAuthorization(t *testing.T) {
@@ -161,5 +227,25 @@ func TestTaskMutationsInvalidateTeamLists(t *testing.T) {
 	}
 	if len(cache.invalidated) != 2 || cache.invalidated[0] != 9 || cache.invalidated[1] != 9 {
 		t.Fatalf("invalidated teams = %v, want [9 9]", cache.invalidated)
+	}
+}
+
+func TestTaskCacheFailuresAreObservedAndDoNotBreakDatabaseResult(t *testing.T) {
+	repository := &taskRepositoryStub{listResult: domain.TaskPage{Page: 1, Total: 1}, updateTeam: 9}
+	cache := &taskCacheStub{getErr: errors.New("redis down"), invalidateErr: errors.New("redis down")}
+	observer := &cacheObserverStub{}
+	svc := NewTaskService(repository, WithTaskListCache(cache, time.Minute), WithTaskCacheObserver(observer))
+	if page, err := svc.List(context.Background(), 1, domain.TaskFilter{TeamID: 9}); err != nil || page.Total != 1 {
+		t.Fatalf("List() = %+v, %v", page, err)
+	}
+	if cache.setCalls != 0 {
+		t.Fatal("cache Set called without a safe generation token")
+	}
+	title := "updated"
+	if _, err := svc.Update(context.Background(), 1, 1, domain.UpdateTask{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	if len(observer.events) != 2 || observer.events[0] != taskcache.EventError || observer.events[1] != taskcache.EventError {
+		t.Fatalf("observed events = %v", observer.events)
 	}
 }

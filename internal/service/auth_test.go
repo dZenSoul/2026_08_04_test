@@ -115,3 +115,18 @@ func TestLoginSuccessAndUniformCredentialFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthUserReturnsRepositoryResult(t *testing.T) {
+	auth, _, _ := newTestAuth(t)
+	registered, err := auth.Register(context.Background(), RegisterInput{Email: "user@example.com", Password: "correct horse", Name: "Alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := auth.User(context.Background(), registered.ID)
+	if err != nil || user.ID != registered.ID {
+		t.Fatalf("User() = %+v, %v", user, err)
+	}
+	if _, err = auth.User(context.Background(), 999); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing User() error = %v", err)
+	}
+}

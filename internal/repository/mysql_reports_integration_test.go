@@ -1,3 +1,5 @@
+//go:build integration
+
 package repository
 
 import (
@@ -5,33 +7,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dzensoul/taskservice/internal/domain"
-	_ "github.com/go-sql-driver/mysql"
 )
 
 func TestMySQLReportsIntegration(t *testing.T) {
-	dsn := os.Getenv("REPORT_TEST_MYSQL_DSN")
-	if dsn == "" {
-		t.Skip("REPORT_TEST_MYSQL_DSN is not set")
-	}
-	db, err := sql.Open("mysql", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := integrationDB
 	ctx := context.Background()
-	if err = db.PingContext(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if os.Getenv("REPORT_TEST_APPLY_MIGRATIONS") == "1" {
-		applyReportTestMigrations(t, db)
-	}
+	var err error
 
 	stamp := time.Now().UTC().UnixNano()
 	insertUser := func(name string) uint64 {
@@ -157,24 +143,4 @@ func explainReportQuery(t *testing.T, db *sql.DB, name, query string, args ...an
 		t.Fatalf("EXPLAIN ANALYZE %s returned an empty plan", name)
 	}
 	t.Logf("EXPLAIN ANALYZE %s:\n%s", name, plan.String())
-}
-
-func applyReportTestMigrations(t *testing.T, db *sql.DB) {
-	t.Helper()
-	for _, name := range []string{"000001_create_schema.up.sql", "000002_add_query_indexes.up.sql"} {
-		path := filepath.Join("..", "..", "migrations", name)
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, statement := range strings.Split(string(content), ";") {
-			statement = strings.TrimSpace(statement)
-			if statement == "" {
-				continue
-			}
-			if _, err = db.Exec(statement); err != nil {
-				t.Fatalf("apply %s: %v", name, err)
-			}
-		}
-	}
 }

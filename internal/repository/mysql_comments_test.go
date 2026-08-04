@@ -1,35 +1,20 @@
+//go:build integration
+
 package repository
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/dzensoul/taskservice/internal/domain"
-	mysqlDriver "github.com/go-sql-driver/mysql"
 )
 
 func TestMySQLCommentRepositoryIntegration(t *testing.T) {
-	rawDSN := os.Getenv("TASKSERVICE_TEST_MYSQL_DSN")
-	if rawDSN == "" {
-		t.Skip("TASKSERVICE_TEST_MYSQL_DSN is not set")
-	}
-	config, err := mysqlDriver.ParseDSN(rawDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.ParseTime = true
-	db, err := sql.Open("mysql", config.FormatDSN())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := integrationDB
 	ctx := context.Background()
-	if err = db.PingContext(ctx); err != nil {
-		t.Fatal(err)
-	}
+	var err error
 
 	owner := insertCommentTestUser(t, db, "comment-owner")
 	outsider := insertCommentTestUser(t, db, "comment-outsider")

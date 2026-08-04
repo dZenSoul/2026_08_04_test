@@ -68,4 +68,7 @@ func TestReportServiceRejectsInvalidInputs(t *testing.T) {
 	if _, err := service.AssigneeIntegrity(context.Background(), 1, 0); err == nil {
 		t.Fatal("zero team ID accepted")
 	}
+	if result, err := service.AssigneeIntegrity(context.Background(), 1, 2); err != nil || len(result) != 0 {
+		t.Fatalf("AssigneeIntegrity() = %+v, %v", result, err)
+	}
 }
