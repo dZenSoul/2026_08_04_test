@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -11,6 +12,22 @@ import (
 
 	"github.com/dzensoul/taskservice/internal/domain"
 )
+
+type emailDeliveryError struct{ category string }
+
+func (e *emailDeliveryError) Error() string { return domain.ErrEmailUnavailable.Error() }
+func (e *emailDeliveryError) Unwrap() error { return domain.ErrEmailUnavailable }
+
+func emailFailure(category string) error { return &emailDeliveryError{category: category} }
+
+// EmailFailureCategory converts an email delivery failure into a bounded label.
+func EmailFailureCategory(err error) string {
+	var deliveryError *emailDeliveryError
+	if errors.As(err, &deliveryError) {
+		return deliveryError.category
+	}
+	return "unavailable"
+}
 
 type CircuitBreakerConfig struct {
 	FailureThreshold int
@@ -37,7 +54,7 @@ func NewHTTPEmailSender(url string, timeout time.Duration, breaker CircuitBreake
 
 func (s *HTTPEmailSender) SendTeamInvitation(ctx context.Context, email, teamName string) error {
 	if !s.allow() {
-		return domain.ErrEmailUnavailable
+		return emailFailure("circuit_open")
 	}
 	body, err := json.Marshal(map[string]string{"email": email, "team_name": teamName})
 	if err != nil {
@@ -46,6 +63,7 @@ func (s *HTTPEmailSender) SendTeamInvitation(ctx context.Context, email, teamNam
 	callCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, s.url, bytes.NewReader(body))
+	category := "transport_error"
 	if err == nil {
 		req.Header.Set("Content-Type", "application/json")
 		var response *http.Response
@@ -54,12 +72,16 @@ func (s *HTTPEmailSender) SendTeamInvitation(ctx context.Context, email, teamNam
 			response.Body.Close()
 			if response.StatusCode < 200 || response.StatusCode >= 300 {
 				err = fmt.Errorf("email service returned HTTP %d", response.StatusCode)
+				category = "http_status"
 			}
 		}
 	}
 	if err != nil {
 		s.recordFailure()
-		return fmt.Errorf("%w: %v", domain.ErrEmailUnavailable, err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return emailFailure("timeout")
+		}
+		return emailFailure(category)
 	}
 	s.recordSuccess()
 	return nil

@@ -11,11 +11,9 @@ import (
 	"time"
 
 	"github.com/dzensoul/taskservice/internal/handler"
+	"github.com/dzensoul/taskservice/internal/metrics"
+	"github.com/dzensoul/taskservice/internal/observability"
 )
-
-type contextKey string
-
-const requestIDKey contextKey = "request_id"
 
 type Middleware func(http.Handler) http.Handler
 
@@ -33,14 +31,31 @@ func RequestID(next http.Handler) http.Handler {
 			requestID = newRequestID()
 		}
 		w.Header().Set(handler.RequestIDHeader, requestID)
-		ctx := context.WithValue(r.Context(), requestIDKey, requestID)
+		ctx := observability.WithRequestID(r.Context(), requestID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
 func RequestIDFromContext(ctx context.Context) string {
-	requestID, _ := ctx.Value(requestIDKey).(string)
-	return requestID
+	return observability.RequestID(ctx)
+}
+
+// DependencyFailures reports sanitized operational failures that resulted in
+// HTTP 500. Expected client and domain errors never reach the observer.
+func DependencyFailures(observer observability.DependencyObserver) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			recorder := &responseRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(recorder, r)
+			if recorder.status == http.StatusInternalServerError && observer != nil {
+				observer.ObserveDependencyFailure(r.Context(), observability.DependencyFailure{
+					Dependency: "mysql",
+					Operation:  r.Method + " " + metrics.RouteTemplate(r.URL.Path),
+					Category:   "operational_error",
+				})
+			}
+		})
+	}
 }
 
 func Recovery(logger *slog.Logger) Middleware {
@@ -78,16 +93,24 @@ func AccessLog(logger *slog.Logger) Middleware {
 
 type responseRecorder struct {
 	http.ResponseWriter
-	status int
-	bytes  int
+	status      int
+	bytes       int
+	wroteHeader bool
 }
 
 func (r *responseRecorder) WriteHeader(status int) {
+	if r.wroteHeader {
+		return
+	}
+	r.wroteHeader = true
 	r.status = status
 	r.ResponseWriter.WriteHeader(status)
 }
 
 func (r *responseRecorder) Write(data []byte) (int, error) {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
 	n, err := r.ResponseWriter.Write(data)
 	r.bytes += n
 	return n, err

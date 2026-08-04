@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dzensoul/taskservice/internal/handler"
+	"github.com/dzensoul/taskservice/internal/observability"
 )
 
 func TestRequestIDAppearsInHeaderBodyAndLog(t *testing.T) {
@@ -59,5 +61,34 @@ func TestRecoveryReturnsSafeJSONError(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), `"code":"internal_error"`) {
 		t.Errorf("unexpected response: %s", recorder.Body.String())
+	}
+}
+
+func TestDependencyFailuresLogsSanitizedMySQLErrorAndKeepsPublicResponse(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	endpoint := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		handler.WriteDomainError(w, errors.New("SELECT password_hash FROM users via mysql://root:secret@db"))
+	})
+	application := Chain(endpoint, RequestID, DependencyFailures(observability.NewLoggerDependencyObserver(logger)))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/tasks/42", nil)
+	request.Header.Set(handler.RequestIDHeader, "request-500")
+	response := httptest.NewRecorder()
+
+	application.ServeHTTP(response, request)
+
+	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), `"code":"internal_error"`) {
+		t.Fatalf("unsafe public response: %d %s", response.Code, response.Body.String())
+	}
+	logRecord := output.String()
+	for _, required := range []string{"request-500", `"dependency":"mysql"`, `"operation":"GET /api/v1/tasks/{id}"`, `"category":"operational_error"`} {
+		if !strings.Contains(logRecord, required) {
+			t.Errorf("log does not contain %q: %s", required, logRecord)
+		}
+	}
+	for _, secret := range []string{"SELECT", "password_hash", "root:secret", "mysql://"} {
+		if strings.Contains(logRecord, secret) {
+			t.Errorf("log contains sensitive value %q: %s", secret, logRecord)
+		}
 	}
 }

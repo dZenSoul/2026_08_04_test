@@ -293,7 +293,10 @@ Integration-набор проверяет все три аналитически
 proxy адрес выбирается справа налево: доверенные промежуточные узлы
 пропускаются, первым клиентским считается ближайший недоверенный адрес.
 
-`GET /metrics` возвращает Prometheus exposition format. Доступны счётчики
+`GET /metrics` возвращает Prometheus exposition format. Сам endpoint `/metrics`
+исключён из основных HTTP-метрик, поэтому scrape не изменяет
+`http_requests_total`, `http_request_errors_total` и
+`http_request_duration_seconds`. Доступны счётчики
 `http_requests_total`, `http_request_errors_total`, histogram
 `http_request_duration_seconds`, статистика пулов MySQL/Redis и счётчики
 событий task cache. HTTP labels ограничены значениями `method`, `status` и

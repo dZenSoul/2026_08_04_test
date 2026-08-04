@@ -20,13 +20,32 @@ func TestHTTPEmailSenderTimeoutAndCircuitBreaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantCategories := []string{"timeout", "timeout", "circuit_open"}
 	for i := 0; i < 3; i++ {
 		if err := sender.SendTeamInvitation(context.Background(), "a@example.com", "Core"); !errors.Is(err, domain.ErrEmailUnavailable) {
 			t.Fatalf("call %d error = %v", i, err)
+		} else if category := EmailFailureCategory(err); category != wantCategories[i] {
+			t.Fatalf("call %d category = %q, want %q", i, category, wantCategories[i])
 		}
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("HTTP calls = %d, want 2; third call must be rejected by open circuit", calls.Load())
+	}
+}
+
+func TestHTTPEmailSenderCategorizesHTTPStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	sender, err := NewHTTPEmailSender(server.URL, time.Second, CircuitBreakerConfig{FailureThreshold: 2, ResetTimeout: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = sender.SendTeamInvitation(context.Background(), "a@example.com", "Core")
+	if !errors.Is(err, domain.ErrEmailUnavailable) || EmailFailureCategory(err) != "http_status" {
+		t.Fatalf("error = %v, category = %q", err, EmailFailureCategory(err))
 	}
 }
 

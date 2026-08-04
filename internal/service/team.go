@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dzensoul/taskservice/internal/domain"
+	"github.com/dzensoul/taskservice/internal/observability"
 	"github.com/dzensoul/taskservice/internal/repository"
 )
 
@@ -17,13 +18,24 @@ type EmailSender interface {
 }
 
 type TeamService struct {
-	teams repository.TeamRepository
-	users repository.UserRepository
-	email EmailSender
+	teams    repository.TeamRepository
+	users    repository.UserRepository
+	email    EmailSender
+	observer observability.DependencyObserver
 }
 
-func NewTeamService(teams repository.TeamRepository, users repository.UserRepository, email EmailSender) *TeamService {
-	return &TeamService{teams: teams, users: users, email: email}
+type TeamServiceOption func(*TeamService)
+
+func WithTeamDependencyObserver(observer observability.DependencyObserver) TeamServiceOption {
+	return func(s *TeamService) { s.observer = observer }
+}
+
+func NewTeamService(teams repository.TeamRepository, users repository.UserRepository, email EmailSender, options ...TeamServiceOption) *TeamService {
+	s := &TeamService{teams: teams, users: users, email: email}
+	for _, option := range options {
+		option(s)
+	}
+	return s
 }
 
 func (s *TeamService) Create(ctx context.Context, ownerID uint64, name string) (domain.Team, error) {
@@ -98,8 +110,16 @@ func (s *TeamService) Invite(ctx context.Context, actorID, teamID uint64, rawEma
 	}
 	result := domain.InvitationResult{Member: member}
 	// Membership is authoritative and is not rolled back when the auxiliary email fails.
-	if s.email != nil && s.email.SendTeamInvitation(ctx, user.Email, teamName) == nil {
-		result.NotificationSent = true
+	if s.email != nil {
+		if err := s.email.SendTeamInvitation(ctx, user.Email, teamName); err == nil {
+			result.NotificationSent = true
+		} else if s.observer != nil {
+			s.observer.ObserveDependencyFailure(ctx, observability.DependencyFailure{
+				Dependency: "email",
+				Operation:  "send_team_invitation",
+				Category:   EmailFailureCategory(err),
+			})
+		}
 	}
 	return result, nil
 }

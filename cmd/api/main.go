@@ -15,6 +15,7 @@ import (
 	"github.com/dzensoul/taskservice/internal/handler"
 	appmetrics "github.com/dzensoul/taskservice/internal/metrics"
 	"github.com/dzensoul/taskservice/internal/middleware"
+	"github.com/dzensoul/taskservice/internal/observability"
 	"github.com/dzensoul/taskservice/internal/operations"
 	"github.com/dzensoul/taskservice/internal/repository"
 	"github.com/dzensoul/taskservice/internal/service"
@@ -34,6 +35,7 @@ func main() {
 	}
 
 	logger := newLogger(cfg.Log.Level)
+	dependencyObserver := observability.NewLoggerDependencyObserver(logger)
 	startupCtx, startupCancel := context.WithTimeout(context.Background(), cfg.MySQL.PingTimeout)
 	defer startupCancel()
 	mysqlClient, err := mysqlstore.New(startupCtx, cfg.MySQL)
@@ -59,16 +61,9 @@ func main() {
 		logger.Error("email client initialization failed", "error", err)
 		os.Exit(1)
 	}
-	teamService := service.NewTeamService(teams, users, emailSender)
+	teamService := service.NewTeamService(teams, users, emailSender, service.WithTeamDependencyObserver(dependencyObserver))
 	cacheMetrics := &taskcache.Metrics{}
-	cacheObserver := taskcache.ObserverFunc(func(ctx context.Context, event taskcache.Event, cacheErr error) {
-		cacheMetrics.ObserveTaskCache(ctx, event, cacheErr)
-		if cacheErr != nil {
-			logger.Warn("task list cache fallback", "event", event, "error", cacheErr)
-			return
-		}
-		logger.Debug("task list cache event", "event", event)
-	})
+	cacheObserver := observability.NewTaskCacheObserver(logger, cacheMetrics)
 	taskListCache := redisstore.NewTaskListCache(redisClient, cfg.Redis.OperationTimeout)
 	taskService := service.NewTaskService(tasks,
 		service.WithTaskListCache(taskListCache, cfg.Redis.CacheTTL),
@@ -108,6 +103,7 @@ func main() {
 		middleware.RequestID,
 		middleware.AccessLog(logger),
 		metricSet.HTTPMiddleware,
+		middleware.DependencyFailures(dependencyObserver),
 		middleware.Recovery(logger),
 		middleware.LimitRequestBody(cfg.Server.MaxRequestBodyBytes),
 	)

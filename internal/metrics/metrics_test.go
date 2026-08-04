@@ -43,3 +43,19 @@ func TestCacheMetricsHaveBoundedEventLabel(t *testing.T) {
 		t.Fatalf("missing cache metric: %s", response.Body.String())
 	}
 }
+
+func TestMetricsEndpointDoesNotObserveItself(t *testing.T) {
+	m := New(nil, nil, nil)
+	application := m.HTTPMiddleware(m.Handler())
+
+	for range 2 {
+		response := httptest.NewRecorder()
+		application.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("scrape status = %d", response.Code)
+		}
+		if strings.Contains(response.Body.String(), `route="/metrics"`) {
+			t.Fatalf("scrape observed itself: %s", response.Body.String())
+		}
+	}
+}

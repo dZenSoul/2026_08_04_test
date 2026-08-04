@@ -1,11 +1,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/dzensoul/taskservice/internal/domain"
+	"github.com/dzensoul/taskservice/internal/observability"
 )
 
 type memoryTeams struct {
@@ -148,6 +152,34 @@ func TestInviteKeepsMemberWhenEmailFails(t *testing.T) {
 	}
 	if teams.members[1][4] != domain.RoleMember {
 		t.Fatal("membership was not retained")
+	}
+}
+
+func TestInviteLogsOneSanitizedEmailFailure(t *testing.T) {
+	_, teams, users, email := teamFixture()
+	email.err = errors.New("POST https://user:password@email.invalid/send?token=jwt-secret: guest@example.com")
+	var output bytes.Buffer
+	observer := observability.NewLoggerDependencyObserver(slog.New(slog.NewJSONHandler(&output, nil)))
+	svc := NewTeamService(teams, users, email, WithTeamDependencyObserver(observer))
+	ctx := observability.WithRequestID(context.Background(), "request-123")
+
+	result, err := svc.Invite(ctx, 1, 1, "guest@example.com", domain.RoleMember)
+	if err != nil || result.NotificationSent {
+		t.Fatalf("result = %+v, err = %v", result, err)
+	}
+	logRecord := output.String()
+	for _, required := range []string{"request-123", `"dependency":"email"`, `"operation":"send_team_invitation"`, `"category":"unavailable"`} {
+		if !strings.Contains(logRecord, required) {
+			t.Errorf("log does not contain %q: %s", required, logRecord)
+		}
+	}
+	for _, secret := range []string{"guest@example.com", "Core", "password", "jwt-secret", "email.invalid"} {
+		if strings.Contains(logRecord, secret) {
+			t.Errorf("log contains sensitive value %q: %s", secret, logRecord)
+		}
+	}
+	if strings.Count(logRecord, "dependency operation failed") != 1 {
+		t.Errorf("email failure logged more than once: %s", logRecord)
 	}
 }
 
