@@ -8,6 +8,8 @@ services:
       APP_MYSQL_DSN: "${MYSQL_USER:-taskservice}:${MYSQL_PASSWORD:-taskservice}@tcp(mysql:3306)/${MYSQL_DATABASE:-taskservice}?parseTime=true&timeout=5s&readTimeout=5s&writeTimeout=5s"
       APP_REDIS_ADDRESS: "redis:6379"
       APP_REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      APP_REDIS_CACHE_TTL: "${REDIS_CACHE_TTL:-5m}"
+      APP_REDIS_OPERATION_TIMEOUT: "${REDIS_OPERATION_TIMEOUT:-500ms}"
       APP_AUTH_JWT_SECRET: "${JWT_SECRET:-local-development-secret-change-me-now}"
       APP_AUTH_TOKEN_TTL: "${JWT_TTL:-15m}"
       APP_EMAIL_URL: "${EMAIL_URL:-http://email-mock:8090/send}"
@@ -18,8 +20,6 @@ services:
       - "${API_PORT:-8080}:8080"
     depends_on:
       mysql:
-        condition: service_healthy
-      redis:
         condition: service_healthy
       email-mock:
         condition: service_healthy

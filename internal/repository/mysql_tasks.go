@@ -95,13 +95,8 @@ func (r *MySQLTaskRepository) Create(ctx context.Context, actorID uint64, input 
 }
 
 func (r *MySQLTaskRepository) List(ctx context.Context, actorID uint64, filter domain.TaskFilter) (domain.TaskPage, error) {
-	var member int
-	err := r.db.QueryRowContext(ctx, `SELECT 1 FROM team_members WHERE team_id=? AND user_id=?`, filter.TeamID, actorID).Scan(&member)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.TaskPage{}, domain.ErrForbidden
-	}
-	if err != nil {
-		return domain.TaskPage{}, fmt.Errorf("authorize task list: %w", err)
+	if err := r.AuthorizeList(ctx, actorID, filter.TeamID); err != nil {
+		return domain.TaskPage{}, err
 	}
 	where := []string{"t.team_id=?", "tm.user_id=?"}
 	args := []any{filter.TeamID, actorID}
@@ -115,7 +110,7 @@ func (r *MySQLTaskRepository) List(ctx context.Context, actorID uint64, filter d
 	}
 	clause := strings.Join(where, " AND ")
 	var total uint64
-	err = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks t JOIN team_members tm ON tm.team_id=t.team_id WHERE `+clause, args...).Scan(&total)
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks t JOIN team_members tm ON tm.team_id=t.team_id WHERE `+clause, args...).Scan(&total)
 	if err != nil {
 		return domain.TaskPage{}, fmt.Errorf("count tasks: %w", err)
 	}
@@ -137,6 +132,20 @@ func (r *MySQLTaskRepository) List(ctx context.Context, actorID uint64, filter d
 		return domain.TaskPage{}, fmt.Errorf("iterate tasks: %w", err)
 	}
 	return domain.TaskPage{Items: items, Page: filter.Page, PageSize: filter.PageSize, Total: total}, nil
+}
+
+// AuthorizeList is deliberately separate so the service can validate access
+// before consulting Redis.
+func (r *MySQLTaskRepository) AuthorizeList(ctx context.Context, actorID, teamID uint64) error {
+	var member int
+	err := r.db.QueryRowContext(ctx, `SELECT 1 FROM team_members WHERE team_id=? AND user_id=?`, teamID, actorID).Scan(&member)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrForbidden
+	}
+	if err != nil {
+		return fmt.Errorf("authorize task list: %w", err)
+	}
+	return nil
 }
 
 func changedValues(old, next domain.Task) (map[string]any, map[string]any) {

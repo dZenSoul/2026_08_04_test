@@ -72,6 +72,9 @@ func TestLoadAndEnvironmentOverride(t *testing.T) {
 	if cfg.Auth.TokenTTL != 30*time.Minute {
 		t.Errorf("auth token TTL = %v, want 30m", cfg.Auth.TokenTTL)
 	}
+	if cfg.Redis.CacheTTL != 5*time.Minute || cfg.Redis.OperationTimeout != 500*time.Millisecond {
+		t.Errorf("cache defaults = %v/%v, want 5m/500ms", cfg.Redis.CacheTTL, cfg.Redis.OperationTimeout)
+	}
 }
 
 func TestLoadRejectsUnsafeAuthenticationConfig(t *testing.T) {

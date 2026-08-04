@@ -19,6 +19,8 @@ redis:
   read_timeout: 3s
   write_timeout: 3s
   ping_timeout: 3s
+  cache_ttl: 5m
+  operation_timeout: 500ms
 auth:
   # Override this value through APP_AUTH_JWT_SECRET outside local development.
   jwt_secret: "local-development-secret-change-me-now"

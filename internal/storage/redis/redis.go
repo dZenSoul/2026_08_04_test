@@ -16,6 +16,17 @@ type Client struct {
 }
 
 func New(ctx context.Context, cfg config.RedisConfig) (*Client, error) {
+	wrapper := Open(cfg)
+	if err := wrapper.Ping(ctx); err != nil {
+		_ = wrapper.Close()
+		return nil, fmt.Errorf("connect to Redis: %w", err)
+	}
+	return wrapper, nil
+}
+
+// Open creates a lazy client. Redis availability is checked by operations and
+// health probes, allowing callers to use it as an optional optimization.
+func Open(cfg config.RedisConfig) *Client {
 	client := redislib.NewClient(&redislib.Options{
 		Addr:         cfg.Address,
 		Password:     cfg.Password,
@@ -23,13 +34,10 @@ func New(ctx context.Context, cfg config.RedisConfig) (*Client, error) {
 		DialTimeout:  cfg.DialTimeout,
 		ReadTimeout:  cfg.ReadTimeout,
 		WriteTimeout: cfg.WriteTimeout,
+		// Cache operations add shorter per-call context deadlines.
+		ContextTimeoutEnabled: true,
 	})
-	wrapper := &Client{client: client, pingTimeout: cfg.PingTimeout}
-	if err := wrapper.Ping(ctx); err != nil {
-		_ = client.Close()
-		return nil, fmt.Errorf("connect to Redis: %w", err)
-	}
-	return wrapper, nil
+	return &Client{client: client, pingTimeout: cfg.PingTimeout}
 }
 
 func (c *Client) Raw() *redislib.Client { return c.client }

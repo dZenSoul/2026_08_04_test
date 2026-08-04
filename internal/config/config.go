@@ -58,18 +58,20 @@ type MySQLConfig struct {
 }
 
 type RedisConfig struct {
-	Address      string        `yaml:"address"`
-	Password     string        `yaml:"password"`
-	Database     int           `yaml:"database"`
-	DialTimeout  time.Duration `yaml:"dial_timeout"`
-	ReadTimeout  time.Duration `yaml:"read_timeout"`
-	WriteTimeout time.Duration `yaml:"write_timeout"`
-	PingTimeout  time.Duration `yaml:"ping_timeout"`
+	Address          string        `yaml:"address"`
+	Password         string        `yaml:"password"`
+	Database         int           `yaml:"database"`
+	DialTimeout      time.Duration `yaml:"dial_timeout"`
+	ReadTimeout      time.Duration `yaml:"read_timeout"`
+	WriteTimeout     time.Duration `yaml:"write_timeout"`
+	PingTimeout      time.Duration `yaml:"ping_timeout"`
+	CacheTTL         time.Duration `yaml:"cache_ttl"`
+	OperationTimeout time.Duration `yaml:"operation_timeout"`
 }
 
 // Load reads a YAML file and then applies APP_* environment overrides.
 func Load(path string) (Config, error) {
-	var cfg Config
+	cfg := Config{Redis: RedisConfig{CacheTTL: 5 * time.Minute, OperationTimeout: 500 * time.Millisecond}}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -105,6 +107,8 @@ func applyEnvironment(cfg *Config) {
 	overrideDuration("APP_REDIS_READ_TIMEOUT", &cfg.Redis.ReadTimeout)
 	overrideDuration("APP_REDIS_WRITE_TIMEOUT", &cfg.Redis.WriteTimeout)
 	overrideDuration("APP_REDIS_PING_TIMEOUT", &cfg.Redis.PingTimeout)
+	overrideDuration("APP_REDIS_CACHE_TTL", &cfg.Redis.CacheTTL)
+	overrideDuration("APP_REDIS_OPERATION_TIMEOUT", &cfg.Redis.OperationTimeout)
 	overrideString("APP_AUTH_JWT_SECRET", &cfg.Auth.JWTSecret)
 	overrideDuration("APP_AUTH_TOKEN_TTL", &cfg.Auth.TokenTTL)
 	overrideInt("APP_AUTH_ANONYMOUS_RATE_LIMIT", &cfg.Auth.AnonymousRateLimit)
@@ -190,6 +194,12 @@ func (cfg Config) Validate() error {
 	}
 	if cfg.Redis.DialTimeout <= 0 || cfg.Redis.ReadTimeout <= 0 || cfg.Redis.WriteTimeout <= 0 || cfg.Redis.PingTimeout <= 0 {
 		problems = append(problems, "redis timeouts must be positive")
+	}
+	if cfg.Redis.CacheTTL <= 0 {
+		problems = append(problems, "redis.cache_ttl must be positive")
+	}
+	if cfg.Redis.OperationTimeout <= 0 {
+		problems = append(problems, "redis.operation_timeout must be positive")
 	}
 	if len(strings.TrimSpace(cfg.Auth.JWTSecret)) < 32 {
 		problems = append(problems, "auth.jwt_secret must be at least 32 characters")

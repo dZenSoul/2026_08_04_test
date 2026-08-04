@@ -18,6 +18,7 @@ import (
 	"github.com/dzensoul/taskservice/internal/service"
 	mysqlstore "github.com/dzensoul/taskservice/internal/storage/mysql"
 	redisstore "github.com/dzensoul/taskservice/internal/storage/redis"
+	"github.com/dzensoul/taskservice/internal/taskcache"
 )
 
 func main() {
@@ -31,7 +32,7 @@ func main() {
 	}
 
 	logger := newLogger(cfg.Log.Level)
-	startupCtx, startupCancel := context.WithTimeout(context.Background(), cfg.MySQL.PingTimeout+cfg.Redis.PingTimeout)
+	startupCtx, startupCancel := context.WithTimeout(context.Background(), cfg.MySQL.PingTimeout)
 	defer startupCancel()
 	mysqlClient, err := mysqlstore.New(startupCtx, cfg.MySQL)
 	if err != nil {
@@ -39,11 +40,9 @@ func main() {
 		os.Exit(1)
 	}
 	defer mysqlClient.Close()
-	redisClient, err := redisstore.New(startupCtx, cfg.Redis)
-	if err != nil {
-		logger.Error("required dependency unavailable", "dependency", "redis", "error", err)
-		os.Exit(1)
-	}
+	// Redis is an optimization: a lazy client lets requests fall back to MySQL
+	// while readiness checks continue to report a Redis outage.
+	redisClient := redisstore.Open(cfg.Redis)
 	defer redisClient.Close()
 	tokens, err := service.NewTokenManager(cfg.Auth.JWTSecret, cfg.Auth.TokenTTL)
 	if err != nil {
@@ -61,7 +60,20 @@ func main() {
 		os.Exit(1)
 	}
 	teamService := service.NewTeamService(teams, users, emailSender)
-	taskService := service.NewTaskService(tasks)
+	cacheMetrics := &taskcache.Metrics{}
+	cacheObserver := taskcache.ObserverFunc(func(ctx context.Context, event taskcache.Event, cacheErr error) {
+		cacheMetrics.ObserveTaskCache(ctx, event, cacheErr)
+		if cacheErr != nil {
+			logger.Warn("task list cache fallback", "event", event, "error", cacheErr)
+			return
+		}
+		logger.Debug("task list cache event", "event", event)
+	})
+	taskListCache := redisstore.NewTaskListCache(redisClient, cfg.Redis.OperationTimeout)
+	taskService := service.NewTaskService(tasks,
+		service.WithTaskListCache(taskListCache, cfg.Redis.CacheTTL),
+		service.WithTaskCacheObserver(cacheObserver),
+	)
 	commentService := service.NewCommentService(comments)
 	authEndpoints := handler.NewAuthEndpoints(authService)
 	teamEndpoints := handler.NewTeamEndpoints(teamService)
@@ -79,7 +91,6 @@ func main() {
 	application := middleware.Chain(
 		handler.NewRouterWithAllEndpoints(authEndpoints, teamEndpoints, taskEndpoints, map[string]handler.HealthChecker{
 			"mysql": mysqlClient,
-			"redis": redisClient,
 		}),
 		middleware.RequestID,
 		middleware.AccessLog(logger),
