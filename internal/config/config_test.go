@@ -15,6 +15,7 @@ server:
   write_timeout: 10s
   idle_timeout: 1m
   shutdown_timeout: 8s
+  max_request_body_bytes: 1048576
 mysql:
   dsn: "user:pass@tcp(localhost:3306)/tasks?timeout=5s"
   max_open_conns: 25
@@ -32,9 +33,10 @@ redis:
 auth:
   jwt_secret: "a-test-secret-with-at-least-32-bytes"
   token_ttl: 15m
-  anonymous_rate_limit: 20
-  private_rate_limit: 120
+  anonymous_rate_limit: 100
+  private_rate_limit: 100
   rate_limit_window: 1m
+  trusted_proxies: ["127.0.0.0/8"]
 email:
   url: "http://localhost:8090/send"
   timeout: 2s
@@ -52,6 +54,8 @@ func TestLoadAndEnvironmentOverride(t *testing.T) {
 	t.Setenv("APP_MYSQL_MAX_OPEN_CONNS", "50")
 	t.Setenv("APP_REDIS_DATABASE", "2")
 	t.Setenv("APP_AUTH_TOKEN_TTL", "30m")
+	t.Setenv("APP_SERVER_MAX_REQUEST_BODY_BYTES", "2048")
+	t.Setenv("APP_AUTH_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.1/32")
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -71,6 +75,9 @@ func TestLoadAndEnvironmentOverride(t *testing.T) {
 	}
 	if cfg.Auth.TokenTTL != 30*time.Minute {
 		t.Errorf("auth token TTL = %v, want 30m", cfg.Auth.TokenTTL)
+	}
+	if cfg.Server.MaxRequestBodyBytes != 2048 || len(cfg.Auth.TrustedProxies) != 2 {
+		t.Errorf("operations overrides were not applied: body=%d proxies=%v", cfg.Server.MaxRequestBodyBytes, cfg.Auth.TrustedProxies)
 	}
 	if cfg.Redis.CacheTTL != 5*time.Minute || cfg.Redis.OperationTimeout != 500*time.Millisecond {
 		t.Errorf("cache defaults = %v/%v, want 5m/500ms", cfg.Redis.CacheTTL, cfg.Redis.OperationTimeout)

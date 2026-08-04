@@ -4,6 +4,7 @@ server:
   write_timeout: 10s
   idle_timeout: 60s
   shutdown_timeout: 10s
+  max_request_body_bytes: 1048576
 mysql:
   dsn: "taskservice:taskservice@tcp(localhost:3306)/taskservice?parseTime=true&timeout=5s&readTimeout=5s&writeTimeout=5s"
   max_open_conns: 25
@@ -25,9 +26,11 @@ auth:
   # Override this value through APP_AUTH_JWT_SECRET outside local development.
   jwt_secret: "local-development-secret-change-me-now"
   token_ttl: 15m
-  anonymous_rate_limit: 20
-  private_rate_limit: 120
+  anonymous_rate_limit: 100
+  private_rate_limit: 100
   rate_limit_window: 1m
+  # Add the reverse proxy CIDR here; an empty list securely ignores proxy headers.
+  trusted_proxies: []
 email:
   url: "http://localhost:8090/send"
   timeout: 2s

@@ -94,3 +94,6 @@ func (s *HTTPEmailSender) recordSuccess() {
 	s.openedAt = time.Time{}
 	s.mu.Unlock()
 }
+
+// Close releases idle keep-alive connections owned by the email client.
+func (s *HTTPEmailSender) Close() { s.client.CloseIdleConnections() }

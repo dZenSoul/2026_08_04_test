@@ -89,7 +89,7 @@ docker compose up --build
 отдельные проверки процесса и зависимостей:
 
 - `GET /livez` или `GET /api/v1/health/live` проверяет только процесс API.
-- `GET /readyz` или `GET /api/v1/health/ready` проверяет MySQL и Redis.
+- `GET /readyz` или `GET /api/v1/health/ready` проверяет флаг готовности процесса и MySQL; Redis остаётся необязательным кешем.
 
 Параметры хранилищ можно переопределить переменными `APP_MYSQL_*` и
 `APP_REDIS_*`. Настройки пулов и тайм-аутов, адреса, имена баз данных и учётные
@@ -184,3 +184,38 @@ REPORT_TEST_MYSQL_DSN='user:password@tcp(127.0.0.1:3306)/taskservice?parseTime=t
 изоляцию чужой команды и запрет диагностического отчёта для обычного участника.
 Планы всех трёх запросов добавлены в `migrations/explain_indexes.sql`, а
 зафиксированные выводы описаны в `migrations/INDEXES.md`.
+
+## Эксплуатация, метрики и завершение работы
+
+Все учитываемые запросы ограничиваются единым process-local rate limiter. Для
+защищённых маршрутов ключом служит ID аутентифицированного пользователя, для
+`POST /api/v1/register` и `POST /api/v1/login` — IP клиента. Значение по
+умолчанию — 100 запросов за `1m`; при превышении API возвращает HTTP 429 с
+кодом `rate_limit_exceeded` и заголовком `Retry-After`. Параметры задаются через
+`auth.private_rate_limit`, `auth.anonymous_rate_limit`, `auth.rate_limit_window`
+или соответствующие переменные `APP_AUTH_*`; настроить значение выше 100 нельзя.
+
+Заголовки `X-Forwarded-For` и `X-Real-IP` учитываются только тогда, когда
+непосредственный адрес соединения входит в `auth.trusted_proxies`. Список
+содержит CIDR-сети и переопределяется переменной `APP_AUTH_TRUSTED_PROXIES`
+через запятую. При прямом доступе к API список должен быть пустым. Для цепочки
+proxy адрес выбирается справа налево: доверенные промежуточные узлы
+пропускаются, первым клиентским считается ближайший недоверенный адрес.
+
+`GET /metrics` возвращает Prometheus exposition format. Доступны счётчики
+`http_requests_total`, `http_request_errors_total`, histogram
+`http_request_duration_seconds`, статистика пулов MySQL/Redis и счётчики
+событий task cache. HTTP labels ограничены значениями `method`, `status` и
+фиксированным шаблоном `route`: ID пользователей и задач, email, query string и
+фактический URL в них не записываются.
+
+Размер тела любого HTTP-запроса ограничен параметром
+`server.max_request_body_bytes` (`APP_SERVER_MAX_REQUEST_BODY_BYTES`), по
+умолчанию 1 MiB. Также явно настроены `read_timeout`, `write_timeout` и
+`idle_timeout`.
+
+После SIGINT или SIGTERM readiness немедленно отвечает HTTP 503, HTTP listener
+закрывается для новых соединений, а активным запросам даётся время до
+`server.shutdown_timeout`. Главный поток дожидается результата `Shutdown` даже
+после закрытия listener; затем штатно закрываются Redis и MySQL. Истечение
+тайм-аута не приводит к бесконечному ожиданию процесса.

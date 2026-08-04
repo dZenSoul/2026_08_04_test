@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -34,14 +35,16 @@ type AuthConfig struct {
 	AnonymousRateLimit int           `yaml:"anonymous_rate_limit"`
 	PrivateRateLimit   int           `yaml:"private_rate_limit"`
 	RateLimitWindow    time.Duration `yaml:"rate_limit_window"`
+	TrustedProxies     []string      `yaml:"trusted_proxies"`
 }
 
 type ServerConfig struct {
-	Address         string        `yaml:"address"`
-	ReadTimeout     time.Duration `yaml:"read_timeout"`
-	WriteTimeout    time.Duration `yaml:"write_timeout"`
-	IdleTimeout     time.Duration `yaml:"idle_timeout"`
-	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+	Address             string        `yaml:"address"`
+	ReadTimeout         time.Duration `yaml:"read_timeout"`
+	WriteTimeout        time.Duration `yaml:"write_timeout"`
+	IdleTimeout         time.Duration `yaml:"idle_timeout"`
+	ShutdownTimeout     time.Duration `yaml:"shutdown_timeout"`
+	MaxRequestBodyBytes int64         `yaml:"max_request_body_bytes"`
 }
 
 type LogConfig struct {
@@ -71,7 +74,10 @@ type RedisConfig struct {
 
 // Load reads a YAML file and then applies APP_* environment overrides.
 func Load(path string) (Config, error) {
-	cfg := Config{Redis: RedisConfig{CacheTTL: 5 * time.Minute, OperationTimeout: 500 * time.Millisecond}}
+	cfg := Config{
+		Server: ServerConfig{MaxRequestBodyBytes: 1 << 20},
+		Redis:  RedisConfig{CacheTTL: 5 * time.Minute, OperationTimeout: 500 * time.Millisecond},
+	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -94,6 +100,7 @@ func applyEnvironment(cfg *Config) {
 	overrideDuration("APP_SERVER_WRITE_TIMEOUT", &cfg.Server.WriteTimeout)
 	overrideDuration("APP_SERVER_IDLE_TIMEOUT", &cfg.Server.IdleTimeout)
 	overrideDuration("APP_SERVER_SHUTDOWN_TIMEOUT", &cfg.Server.ShutdownTimeout)
+	overrideInt64("APP_SERVER_MAX_REQUEST_BODY_BYTES", &cfg.Server.MaxRequestBodyBytes)
 	overrideString("APP_MYSQL_DSN", &cfg.MySQL.DSN)
 	overrideInt("APP_MYSQL_MAX_OPEN_CONNS", &cfg.MySQL.MaxOpenConns)
 	overrideInt("APP_MYSQL_MAX_IDLE_CONNS", &cfg.MySQL.MaxIdleConns)
@@ -114,6 +121,9 @@ func applyEnvironment(cfg *Config) {
 	overrideInt("APP_AUTH_ANONYMOUS_RATE_LIMIT", &cfg.Auth.AnonymousRateLimit)
 	overrideInt("APP_AUTH_PRIVATE_RATE_LIMIT", &cfg.Auth.PrivateRateLimit)
 	overrideDuration("APP_AUTH_RATE_LIMIT_WINDOW", &cfg.Auth.RateLimitWindow)
+	if value, ok := os.LookupEnv("APP_AUTH_TRUSTED_PROXIES"); ok {
+		cfg.Auth.TrustedProxies = splitCommaSeparated(value)
+	}
 	overrideString("APP_EMAIL_URL", &cfg.Email.URL)
 	overrideDuration("APP_EMAIL_TIMEOUT", &cfg.Email.Timeout)
 	overrideInt("APP_EMAIL_FAILURE_THRESHOLD", &cfg.Email.FailureThreshold)
@@ -151,6 +161,27 @@ func overrideInt(name string, target *int) {
 	}
 }
 
+func overrideInt64(name string, target *int64) {
+	if value, ok := os.LookupEnv(name); ok {
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			*target = -1
+			return
+		}
+		*target = parsed
+	}
+}
+
+func splitCommaSeparated(value string) []string {
+	var result []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
 func (cfg Config) Validate() error {
 	var problems []string
 	if strings.TrimSpace(cfg.Server.Address) == "" {
@@ -167,6 +198,9 @@ func (cfg Config) Validate() error {
 	}
 	if cfg.Server.ShutdownTimeout <= 0 {
 		problems = append(problems, "server.shutdown_timeout must be positive")
+	}
+	if cfg.Server.MaxRequestBodyBytes <= 0 {
+		problems = append(problems, "server.max_request_body_bytes must be positive")
 	}
 	if strings.TrimSpace(cfg.MySQL.DSN) == "" {
 		problems = append(problems, "mysql.dsn is required")
@@ -210,11 +244,23 @@ func (cfg Config) Validate() error {
 	if cfg.Auth.AnonymousRateLimit <= 0 {
 		problems = append(problems, "auth.anonymous_rate_limit must be positive")
 	}
+	if cfg.Auth.AnonymousRateLimit > 100 {
+		problems = append(problems, "auth.anonymous_rate_limit must not exceed 100")
+	}
 	if cfg.Auth.PrivateRateLimit <= 0 {
 		problems = append(problems, "auth.private_rate_limit must be positive")
 	}
+	if cfg.Auth.PrivateRateLimit > 100 {
+		problems = append(problems, "auth.private_rate_limit must not exceed 100")
+	}
 	if cfg.Auth.RateLimitWindow <= 0 {
 		problems = append(problems, "auth.rate_limit_window must be positive")
+	}
+	for _, proxy := range cfg.Auth.TrustedProxies {
+		if _, _, err := net.ParseCIDR(proxy); err != nil {
+			problems = append(problems, "auth.trusted_proxies must contain valid CIDR prefixes")
+			break
+		}
 	}
 	if strings.TrimSpace(cfg.Email.URL) == "" {
 		problems = append(problems, "email.url is required")
