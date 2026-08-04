@@ -42,7 +42,7 @@ func TestMySQLReportsIntegration(t *testing.T) {
 
 	insertTeam := func(name string, owner uint64) uint64 {
 		t.Helper()
-		result, insertErr := db.ExecContext(ctx, `INSERT INTO teams (name, owner_id) VALUES (?, ?)`, name, owner)
+		result, insertErr := db.ExecContext(ctx, `INSERT INTO teams (name, created_by) VALUES (?, ?)`, name, owner)
 		if insertErr != nil {
 			t.Fatal(insertErr)
 		}

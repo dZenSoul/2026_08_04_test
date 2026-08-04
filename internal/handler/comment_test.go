@@ -22,7 +22,7 @@ func (r *handlerCommentRepository) Create(_ context.Context, actorID, taskID uin
 	if r.err != nil {
 		return domain.TaskComment{}, r.err
 	}
-	r.created = domain.TaskComment{ID: 3, TaskID: taskID, AuthorID: actorID, Body: body, CreatedAt: time.Unix(1, 0).UTC()}
+	r.created = domain.TaskComment{ID: 3, TaskID: taskID, UserID: actorID, Body: body, CreatedAt: time.Unix(1, 0).UTC()}
 	return r.created, nil
 }
 
@@ -45,7 +45,7 @@ func TestCommentEndpointsCreateAndList(t *testing.T) {
 
 	created := httptest.NewRecorder()
 	handler.ServeHTTP(created, commentRequest(http.MethodPost, "/api/v1/tasks/2/comments", `{"body":" hello "}`))
-	if created.Code != http.StatusCreated || !strings.Contains(created.Body.String(), `"author_id":7`) || strings.Contains(created.Body.String(), "password") {
+	if created.Code != http.StatusCreated || !strings.Contains(created.Body.String(), `"user_id":7`) || strings.Contains(created.Body.String(), "password") {
 		t.Fatalf("create response = %d %s", created.Code, created.Body.String())
 	}
 

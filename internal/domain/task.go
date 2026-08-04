@@ -73,7 +73,7 @@ type TaskPage struct {
 type TaskHistory struct {
 	ID        uint64
 	TaskID    uint64
-	AuthorID  uint64
+	ChangedBy uint64
 	EventType string
 	OldValues json.RawMessage
 	NewValues json.RawMessage

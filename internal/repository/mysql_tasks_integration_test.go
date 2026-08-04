@@ -44,7 +44,7 @@ func newTaskFixture(t *testing.T) taskFixture {
 		creator: insertUser("creator"), assignee: insertUser("assignee"),
 		unrelatedMember: insertUser("member"), outsider: insertUser("outsider"),
 	}
-	result, err := integrationDB.ExecContext(ctx, `INSERT INTO teams(name,owner_id) VALUES (?,?)`, "team-"+stamp, f.owner)
+	result, err := integrationDB.ExecContext(ctx, `INSERT INTO teams(name,created_by) VALUES (?,?)`, "team-"+stamp, f.owner)
 	if err != nil {
 		t.Fatal(err)
 	}

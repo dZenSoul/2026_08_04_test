@@ -15,13 +15,13 @@ CREATE TABLE users (
 CREATE TABLE teams (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     name VARCHAR(255) NOT NULL,
-    owner_id BIGINT UNSIGNED NOT NULL,
+    created_by BIGINT UNSIGNED NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     PRIMARY KEY (id),
     CONSTRAINT chk_teams_name_not_empty CHECK (name <> ''),
-    CONSTRAINT fk_teams_owner
-        FOREIGN KEY (owner_id) REFERENCES users (id)
+    CONSTRAINT fk_teams_creator
+        FOREIGN KEY (created_by) REFERENCES users (id)
         ON UPDATE RESTRICT ON DELETE RESTRICT
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -73,7 +73,7 @@ CREATE TABLE tasks (
 CREATE TABLE task_history (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     task_id BIGINT UNSIGNED NOT NULL,
-    author_id BIGINT UNSIGNED NOT NULL,
+    changed_by BIGINT UNSIGNED NOT NULL,
     event_type VARCHAR(50) NOT NULL,
     old_values JSON NULL,
     new_values JSON NULL,
@@ -86,15 +86,15 @@ CREATE TABLE task_history (
     CONSTRAINT fk_task_history_task
         FOREIGN KEY (task_id) REFERENCES tasks (id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
-    CONSTRAINT fk_task_history_author
-        FOREIGN KEY (author_id) REFERENCES users (id)
+    CONSTRAINT fk_task_history_changed_by
+        FOREIGN KEY (changed_by) REFERENCES users (id)
         ON UPDATE RESTRICT ON DELETE RESTRICT
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
 
 CREATE TABLE task_comments (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     task_id BIGINT UNSIGNED NOT NULL,
-    author_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
     body TEXT NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
@@ -103,7 +103,7 @@ CREATE TABLE task_comments (
     CONSTRAINT fk_task_comments_task
         FOREIGN KEY (task_id) REFERENCES tasks (id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
-    CONSTRAINT fk_task_comments_author
-        FOREIGN KEY (author_id) REFERENCES users (id)
+    CONSTRAINT fk_task_comments_user
+        FOREIGN KEY (user_id) REFERENCES users (id)
         ON UPDATE RESTRICT ON DELETE RESTRICT
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;

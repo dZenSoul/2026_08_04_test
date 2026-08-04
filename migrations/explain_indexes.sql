@@ -9,7 +9,7 @@ WITH RECURSIVE seq(n) AS (
 SELECT CONCAT('explain-user-', n, '@example.test'), 'not-a-real-hash', CONCAT('User ', n)
 FROM seq;
 
-INSERT INTO teams (name, owner_id)
+INSERT INTO teams (name, created_by)
 WITH RECURSIVE seq(n) AS (
     SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 20
 )
@@ -42,7 +42,7 @@ SELECT
     TIMESTAMP('2026-06-01') + INTERVAL MOD(n, 65) DAY
 FROM seq;
 
-INSERT INTO task_history (task_id, author_id, event_type, old_values, new_values, created_at)
+INSERT INTO task_history (task_id, changed_by, event_type, old_values, new_values, created_at)
 WITH RECURSIVE seq(n) AS (
     SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100000
 )
@@ -55,7 +55,7 @@ SELECT
     TIMESTAMP('2026-06-01') + INTERVAL MOD(n, 65) DAY
 FROM seq;
 
-INSERT INTO task_comments (task_id, author_id, body, created_at)
+INSERT INTO task_comments (task_id, user_id, body, created_at)
 WITH RECURSIVE seq(n) AS (
     SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100000
 )
@@ -173,7 +173,7 @@ WHERE task_id = 100
 ORDER BY created_at DESC;
 
 EXPLAIN ANALYZE
-SELECT id, author_id, body, created_at
+SELECT id, user_id, body, created_at
 FROM task_comments
 WHERE task_id = 100
 ORDER BY created_at DESC;

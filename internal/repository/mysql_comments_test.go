@@ -21,7 +21,7 @@ func TestMySQLCommentRepositoryIntegration(t *testing.T) {
 	defer func() {
 		_, _ = db.Exec(`DELETE FROM users WHERE id IN (?, ?)`, owner, outsider)
 	}()
-	teamResult, err := db.Exec(`INSERT INTO teams (name, owner_id) VALUES ('comment integration', ?)`, owner)
+	teamResult, err := db.Exec(`INSERT INTO teams (name, created_by) VALUES ('comment integration', ?)`, owner)
 	if err != nil {
 		t.Fatal(err)
 	}

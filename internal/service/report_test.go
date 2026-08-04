@@ -72,3 +72,20 @@ func TestReportServiceRejectsInvalidInputs(t *testing.T) {
 		t.Fatalf("AssigneeIntegrity() = %+v, %v", result, err)
 	}
 }
+
+func TestDocumentedTimezonesForPeriodicReports(t *testing.T) {
+	for _, timezone := range []string{"Europe/Moscow", "UTC"} {
+		t.Run(timezone, func(t *testing.T) {
+			repository := &reportRepositoryStub{}
+			service := NewReportService(repository)
+			_, activityPeriod, err := service.TeamActivity(context.Background(), 1, time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC), timezone)
+			if err != nil || !activityPeriod.From.Before(activityPeriod.To) || activityPeriod.Timezone != timezone {
+				t.Fatalf("activity period = %+v, err=%v", activityPeriod, err)
+			}
+			_, creatorsPeriod, err := service.TopCreators(context.Background(), 1, 2026, time.August, timezone)
+			if err != nil || !creatorsPeriod.From.Before(creatorsPeriod.To) || creatorsPeriod.Timezone != timezone {
+				t.Fatalf("top creators period = %+v, err=%v", creatorsPeriod, err)
+			}
+		})
+	}
+}

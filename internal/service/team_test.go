@@ -18,7 +18,7 @@ func newMemoryTeams() *memoryTeams {
 	return &memoryTeams{teams: map[uint64]domain.Team{}, members: map[uint64]map[uint64]domain.Role{}, nextID: 1}
 }
 func (m *memoryTeams) CreateWithOwner(_ context.Context, team *domain.Team, ownerID uint64) error {
-	team.ID, team.OwnerID, team.Role = m.nextID, ownerID, domain.RoleOwner
+	team.ID, team.CreatedBy, team.Role = m.nextID, ownerID, domain.RoleOwner
 	m.nextID++
 	m.teams[team.ID] = *team
 	m.members[team.ID] = map[uint64]domain.Role{ownerID: domain.RoleOwner}
@@ -64,7 +64,7 @@ func teamFixture() (*TeamService, *memoryTeams, *memoryUsers, *recordingEmail) {
 	teams, users, email := newMemoryTeams(), newMemoryUsers(), &recordingEmail{}
 	users.users["guest@example.com"] = domain.User{ID: 4, Email: "guest@example.com"}
 	users.byID[4] = users.users["guest@example.com"]
-	teams.teams[1] = domain.Team{ID: 1, Name: "Core", OwnerID: 1}
+	teams.teams[1] = domain.Team{ID: 1, Name: "Core", CreatedBy: 1}
 	teams.members[1] = map[uint64]domain.Role{1: domain.RoleOwner, 2: domain.RoleAdmin, 3: domain.RoleMember}
 	teams.nextID = 2
 	return NewTeamService(teams, users, email), teams, users, email
@@ -101,7 +101,7 @@ func TestCreateMakesCreatorOwnerAndListIsMembershipScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if team.Role != domain.RoleOwner || team.OwnerID != 10 || team.Name != "New team" {
+	if team.Role != domain.RoleOwner || team.CreatedBy != 10 || team.Name != "New team" {
 		t.Fatalf("unexpected team: %+v", team)
 	}
 	visible, err := svc.List(context.Background(), 10)
@@ -113,25 +113,25 @@ func TestCreateMakesCreatorOwnerAndListIsMembershipScoped(t *testing.T) {
 func TestInviteRoleConflictAndMissingUser(t *testing.T) {
 	for _, actor := range []uint64{1, 2} {
 		svc, _, _, email := teamFixture()
-		result, err := svc.Invite(context.Background(), actor, 1, "GUEST@example.com")
+		result, err := svc.Invite(context.Background(), actor, 1, "GUEST@example.com", domain.RoleMember)
 		if err != nil || result.Member.Role != domain.RoleMember || !result.NotificationSent || email.calls != 1 {
 			t.Fatalf("actor %d: result=%+v err=%v calls=%d", actor, result, err, email.calls)
 		}
 	}
 	svc, _, _, _ := teamFixture()
-	if _, err := svc.Invite(context.Background(), 3, 1, "guest@example.com"); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := svc.Invite(context.Background(), 3, 1, "guest@example.com", domain.RoleMember); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("member error = %v", err)
 	}
-	if _, err := svc.Invite(context.Background(), 99, 1, "guest@example.com"); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := svc.Invite(context.Background(), 99, 1, "guest@example.com", domain.RoleMember); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("outsider error = %v", err)
 	}
-	if _, err := svc.Invite(context.Background(), 1, 1, "missing@example.com"); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := svc.Invite(context.Background(), 1, 1, "missing@example.com", domain.RoleMember); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("missing error = %v", err)
 	}
-	if _, err := svc.Invite(context.Background(), 1, 1, "guest@example.com"); err != nil {
+	if _, err := svc.Invite(context.Background(), 1, 1, "guest@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Invite(context.Background(), 1, 1, "guest@example.com"); !errors.Is(err, domain.ErrConflict) {
+	if _, err := svc.Invite(context.Background(), 1, 1, "guest@example.com", domain.RoleMember); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("duplicate error = %v", err)
 	}
 }
@@ -139,7 +139,7 @@ func TestInviteRoleConflictAndMissingUser(t *testing.T) {
 func TestInviteKeepsMemberWhenEmailFails(t *testing.T) {
 	svc, teams, _, email := teamFixture()
 	email.err = domain.ErrEmailUnavailable
-	result, err := svc.Invite(context.Background(), 1, 1, "guest@example.com")
+	result, err := svc.Invite(context.Background(), 1, 1, "guest@example.com", domain.RoleMember)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,5 +148,28 @@ func TestInviteKeepsMemberWhenEmailFails(t *testing.T) {
 	}
 	if teams.members[1][4] != domain.RoleMember {
 		t.Fatal("membership was not retained")
+	}
+}
+
+func TestInviteSupportsAdminAndRejectsUnsafeRoles(t *testing.T) {
+	svc, teams, users, _ := teamFixture()
+	result, err := svc.Invite(context.Background(), 1, 1, "guest@example.com", domain.RoleAdmin)
+	if err != nil || result.Member.Role != domain.RoleAdmin || teams.members[1][4] != domain.RoleAdmin {
+		t.Fatalf("admin invitation = %+v, err=%v", result, err)
+	}
+	users.users["member@example.com"] = domain.User{ID: 5, Email: "member@example.com"}
+	users.byID[5] = users.users["member@example.com"]
+	result, err = svc.Invite(context.Background(), 4, 1, "member@example.com", domain.RoleMember)
+	if err != nil || result.Member.Role != domain.RoleMember || teams.members[1][5] != domain.RoleMember {
+		t.Fatalf("member invitation by admin = %+v, err=%v", result, err)
+	}
+	if _, err = svc.Invite(context.Background(), 5, 1, "missing@example.com", domain.RoleMember); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("member invite error = %v, want forbidden", err)
+	}
+	for _, role := range []domain.Role{domain.RoleOwner, "moderator"} {
+		svc, _, _, _ = teamFixture()
+		if _, err = svc.Invite(context.Background(), 1, 1, "guest@example.com", role); !errors.Is(err, domain.ErrValidation) {
+			t.Fatalf("role %q error = %v, want validation", role, err)
+		}
 	}
 }

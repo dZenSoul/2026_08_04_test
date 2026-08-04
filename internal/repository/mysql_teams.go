@@ -24,7 +24,7 @@ func (r *MySQLTeamRepository) CreateWithOwner(ctx context.Context, team *domain.
 			_ = tx.Rollback()
 		}
 	}()
-	result, err := tx.ExecContext(ctx, `INSERT INTO teams (name, owner_id) VALUES (?, ?)`, team.Name, ownerID)
+	result, err := tx.ExecContext(ctx, `INSERT INTO teams (name, created_by) VALUES (?, ?)`, team.Name, ownerID)
 	if err != nil {
 		return fmt.Errorf("create team: %w", err)
 	}
@@ -38,12 +38,12 @@ func (r *MySQLTeamRepository) CreateWithOwner(ctx context.Context, team *domain.
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("commit create team: %w", err)
 	}
-	team.ID, team.OwnerID, team.Role = uint64(id), ownerID, domain.RoleOwner
+	team.ID, team.CreatedBy, team.Role = uint64(id), ownerID, domain.RoleOwner
 	return nil
 }
 
 func (r *MySQLTeamRepository) ListByUser(ctx context.Context, userID uint64) ([]domain.Team, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT t.id, t.name, t.owner_id, tm.role, t.created_at FROM teams t JOIN team_members tm ON tm.team_id=t.id WHERE tm.user_id=? ORDER BY t.id`, userID)
+	rows, err := r.db.QueryContext(ctx, `SELECT t.id, t.name, t.created_by, tm.role, t.created_at FROM teams t JOIN team_members tm ON tm.team_id=t.id WHERE tm.user_id=? ORDER BY t.id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list user teams: %w", err)
 	}
@@ -51,7 +51,7 @@ func (r *MySQLTeamRepository) ListByUser(ctx context.Context, userID uint64) ([]
 	teams := make([]domain.Team, 0)
 	for rows.Next() {
 		var team domain.Team
-		if err := rows.Scan(&team.ID, &team.Name, &team.OwnerID, &team.Role, &team.CreatedAt); err != nil {
+		if err := rows.Scan(&team.ID, &team.Name, &team.CreatedBy, &team.Role, &team.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan user team: %w", err)
 		}
 		teams = append(teams, team)

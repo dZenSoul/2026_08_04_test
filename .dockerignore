@@ -2,7 +2,11 @@
 .gitignore
 .env
 .appdata
+.cache
+.dockerconfig
 .gocache
+.gomodcache
+.gopath
 .gotmp
 .localappdata
 tasks

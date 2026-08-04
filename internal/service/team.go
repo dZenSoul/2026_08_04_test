@@ -62,9 +62,15 @@ func (s *TeamService) RequireRole(ctx context.Context, teamID, userID uint64, mi
 	return nil
 }
 
-func (s *TeamService) Invite(ctx context.Context, actorID, teamID uint64, rawEmail string) (domain.InvitationResult, error) {
+func (s *TeamService) Invite(ctx context.Context, actorID, teamID uint64, rawEmail string, role domain.Role) (domain.InvitationResult, error) {
 	if err := s.RequireRole(ctx, teamID, actorID, domain.RoleAdmin); err != nil {
 		return domain.InvitationResult{}, err
+	}
+	if role == "" {
+		role = domain.RoleMember
+	}
+	if role != domain.RoleMember && role != domain.RoleAdmin {
+		return domain.InvitationResult{}, fmt.Errorf("%w: role must be member or admin", domain.ErrValidation)
 	}
 	email := strings.ToLower(strings.TrimSpace(rawEmail))
 	parsed, err := mail.ParseAddress(email)
@@ -86,7 +92,7 @@ func (s *TeamService) Invite(ctx context.Context, actorID, teamID uint64, rawEma
 			break
 		}
 	}
-	member := domain.TeamMember{TeamID: teamID, UserID: user.ID, Role: domain.RoleMember}
+	member := domain.TeamMember{TeamID: teamID, UserID: user.ID, Role: role}
 	if err := s.teams.AddMember(ctx, member); err != nil {
 		return domain.InvitationResult{}, err
 	}

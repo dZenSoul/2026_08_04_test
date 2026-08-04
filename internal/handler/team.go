@@ -21,13 +21,14 @@ type teamRequest struct {
 	Name string `json:"name"`
 }
 type inviteRequest struct {
-	Email string `json:"email"`
+	Email string      `json:"email"`
+	Role  domain.Role `json:"role"`
 }
 type teamResponse struct {
-	ID      uint64      `json:"id"`
-	Name    string      `json:"name"`
-	OwnerID uint64      `json:"owner_id"`
-	Role    domain.Role `json:"role"`
+	ID        uint64      `json:"id"`
+	Name      string      `json:"name"`
+	CreatedBy uint64      `json:"created_by"`
+	Role      domain.Role `json:"role"`
 }
 type invitationResponse struct {
 	UserID           uint64      `json:"user_id"`
@@ -102,7 +103,7 @@ func (h *teamHandler) invite(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "validation_error", "invalid request body")
 		return
 	}
-	result, err := h.service.Invite(r.Context(), actorID, teamID, request.Email)
+	result, err := h.service.Invite(r.Context(), actorID, teamID, request.Email, request.Role)
 	if err != nil {
 		WriteDomainError(w, err)
 		return
@@ -115,5 +116,5 @@ func (h *teamHandler) invite(w http.ResponseWriter, r *http.Request) {
 }
 
 func toTeamResponse(team domain.Team) teamResponse {
-	return teamResponse{ID: team.ID, Name: team.Name, OwnerID: team.OwnerID, Role: team.Role}
+	return teamResponse{ID: team.ID, Name: team.Name, CreatedBy: team.CreatedBy, Role: team.Role}
 }

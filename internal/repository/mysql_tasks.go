@@ -249,7 +249,7 @@ func (r *MySQLTaskRepository) Update(ctx context.Context, actorID, taskID uint64
 	}
 	oldJSON, _ := json.Marshal(oldValues)
 	newJSON, _ := json.Marshal(newValues)
-	_, err = tx.ExecContext(ctx, `INSERT INTO task_history (task_id, author_id, event_type, old_values, new_values) VALUES (?, ?, 'updated', ?, ?)`, taskID, actorID, oldJSON, newJSON)
+	_, err = tx.ExecContext(ctx, `INSERT INTO task_history (task_id, changed_by, event_type, old_values, new_values) VALUES (?, ?, 'updated', ?, ?)`, taskID, actorID, oldJSON, newJSON)
 	if err != nil {
 		return task, fmt.Errorf("write task history: %w", err)
 	}
@@ -282,7 +282,7 @@ func (r *MySQLTaskRepository) History(ctx context.Context, actorID, taskID uint6
 	if err = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_history WHERE task_id=?`, taskID).Scan(&total); err != nil {
 		return domain.HistoryPage{}, fmt.Errorf("count task history: %w", err)
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, task_id, author_id, event_type, old_values, new_values, created_at FROM task_history WHERE task_id=? ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`, taskID, pageSize, (page-1)*pageSize)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, task_id, changed_by, event_type, old_values, new_values, created_at FROM task_history WHERE task_id=? ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`, taskID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return domain.HistoryPage{}, fmt.Errorf("list task history: %w", err)
 	}
@@ -290,7 +290,7 @@ func (r *MySQLTaskRepository) History(ctx context.Context, actorID, taskID uint6
 	items := make([]domain.TaskHistory, 0)
 	for rows.Next() {
 		var h domain.TaskHistory
-		if err = rows.Scan(&h.ID, &h.TaskID, &h.AuthorID, &h.EventType, &h.OldValues, &h.NewValues, &h.CreatedAt); err != nil {
+		if err = rows.Scan(&h.ID, &h.TaskID, &h.ChangedBy, &h.EventType, &h.OldValues, &h.NewValues, &h.CreatedAt); err != nil {
 			return domain.HistoryPage{}, fmt.Errorf("scan task history: %w", err)
 		}
 		items = append(items, h)

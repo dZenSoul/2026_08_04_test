@@ -13,7 +13,7 @@ const (
 type Team struct {
 	ID        uint64
 	Name      string
-	OwnerID   uint64
+	CreatedBy uint64
 	Role      Role
 	CreatedAt time.Time
 }

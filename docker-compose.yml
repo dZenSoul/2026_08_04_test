@@ -24,8 +24,8 @@ services:
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:
-      mysql:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       email-mock:
         condition: service_healthy
     healthcheck:
@@ -35,6 +35,19 @@ services:
       retries: 5
       start_period: 5s
     restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["/app/migrate"]
+    command: ["-config", "/app/configs/config.yaml", "-dir", "/app/migrations"]
+    environment:
+      APP_MYSQL_DSN: "${MYSQL_USER:-taskservice}:${MYSQL_PASSWORD:-taskservice}@tcp(mysql:3306)/${MYSQL_DATABASE:-taskservice}?parseTime=true&timeout=5s&readTimeout=5s&writeTimeout=5s"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
 
   email-mock:
     build:

@@ -38,6 +38,12 @@ func TestMain(m *testing.M) {
 	if err == nil {
 		err = mysqlmigration.Up(ctx, integrationDB, os.DirFS("../.."), "migrations")
 	}
+	if err == nil {
+		err = mysqlmigration.Down(ctx, integrationDB, os.DirFS("../.."), "migrations")
+	}
+	if err == nil {
+		err = mysqlmigration.Up(ctx, integrationDB, os.DirFS("../.."), "migrations")
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "prepare integration database:", err)
 		_ = container.Terminate(ctx)

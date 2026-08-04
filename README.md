@@ -7,22 +7,20 @@ REST API на Go для командного управления задачам
 
 ## Требования и быстрый запуск
 
-Для запуска нужны Go 1.23+, Docker с Compose plugin и `golang-migrate` с
-драйвером MySQL. Скопируйте безопасный пример локальных настроек, поднимите
-зависимости, примените миграции и только затем запустите API:
+Для запуска нужны Go 1.23+ и Docker с Compose plugin. Скопируйте безопасный
+пример локальных настроек и поднимите весь стенд одной командой:
 
 ```sh
 cp .env.example .env
-docker compose up -d mysql redis email-mock
-migrate -path migrations -database "mysql://taskservice:change-me@tcp(localhost:3306)/taskservice" up
-docker compose up -d --build api
+docker compose up --build
 curl http://localhost:8080/livez
 curl http://localhost:8080/readyz
 ```
 
-Оба последних запроса должны вернуть HTTP 200. Значения в URL миграций должны
-совпадать с `MYSQL_*` в `.env`; пароль из примера предназначен только для
-локальной разработки. Логи доступны через `docker compose logs -f api`,
+Оба последних запроса должны вернуть HTTP 200. Одноразовый сервис `migrate`
+дожидается готовности MySQL и применяет ещё не выполненные миграции; API
+запускается только после его успешного завершения. Повторный запуск безопасен и
+сохраняет данные в именованном томе. Логи доступны через `docker compose logs -f api`,
 остановка — `docker compose down`. Именованный том `mysql_data` сохраняет данные;
 `docker compose down -v` дополнительно и необратимо удаляет локальную БД.
 
@@ -91,16 +89,12 @@ Bearer-токена — `POST /api/v1/login`. Полученный токен п
 
 ## Docker Compose и проверки состояния
 
-Для обновления схемы уже работающего локального стенда остановите API, примените
-новые миграции и запустите сервис снова:
+Для обновления схемы уже работающего локального стенда достаточно пересобрать и
+запустить Compose-проект:
 
 ```sh
-docker compose stop api
-migrate -path migrations -database "mysql://taskservice:change-me@tcp(localhost:3306)/taskservice" up
-docker compose up -d api
+docker compose up --build
 ```
-
-При изменённых `MYSQL_*` замените учётные данные и имя БД в URL.
 
 Данные MySQL хранятся в именованном томе `mysql_data`. API предоставляет
 отдельные проверки процесса и зависимостей:
@@ -164,7 +158,7 @@ docker compose up -d api
 
 - `POST /api/v1/teams` создаёт команду; автор атомарно добавляется в неё с ролью `owner`.
 - `GET /api/v1/teams` возвращает только команды текущего пользователя и его роль в каждой из них.
-- `POST /api/v1/teams/{id}/invite` принимает `{"email":"user@example.com"}` и добавляет существующего пользователя с ролью `member`.
+- `POST /api/v1/teams/{id}/invite` принимает `{"email":"user@example.com","role":"admin"}`; допустимы роли `member` и `admin`, а при отсутствии `role` безопасным значением по умолчанию остаётся `member`. Роли `owner` и неизвестные значения возвращают HTTP 400.
 
 Роли образуют иерархию `owner > admin > member`. Приглашать могут `owner` и
 `admin`; `member` и пользователь вне команды получают HTTP 403. Повторное

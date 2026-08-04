@@ -147,7 +147,7 @@ paths:
     post:
       tags: [Teams]
       summary: Добавить зарегистрированного пользователя в команду
-      description: Доступно owner и admin. Членство фиксируется даже при ошибке отправки email; в таком случае возвращается 202.
+      description: Доступно owner и admin. Можно назначить member или admin; owner и неизвестные роли отклоняются с HTTP 400. Если role отсутствует, используется member. Членство фиксируется даже при ошибке отправки email; в таком случае возвращается 202.
       security: [{bearerAuth: []}]
       parameters:
         - {$ref: '#/components/parameters/TeamID'}
@@ -156,7 +156,7 @@ paths:
         content:
           application/json:
             schema: {$ref: '#/components/schemas/InviteRequest'}
-            example: {email: colleague@example.com}
+            example: {email: colleague@example.com, role: admin}
       responses:
         '201': {$ref: '#/components/responses/InvitationCreated'}
         '202': {$ref: '#/components/responses/InvitationAccepted'}
@@ -513,8 +513,8 @@ components:
       properties: {id: {$ref: '#/components/schemas/PositiveID'}, email: {type: string, format: email}, name: {type: string}}
     Team:
       type: object
-      required: [id, name, owner_id, role]
-      properties: {id: {$ref: '#/components/schemas/PositiveID'}, name: {type: string}, owner_id: {$ref: '#/components/schemas/PositiveID'}, role: {$ref: '#/components/schemas/Role'}}
+      required: [id, name, created_by, role]
+      properties: {id: {$ref: '#/components/schemas/PositiveID'}, name: {type: string}, created_by: {$ref: '#/components/schemas/PositiveID'}, role: {$ref: '#/components/schemas/Role'}}
     CreateTeamRequest:
       type: object
       additionalProperties: false
@@ -524,7 +524,9 @@ components:
       type: object
       additionalProperties: false
       required: [email]
-      properties: {email: {type: string, format: email, maxLength: 320}}
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        role: {type: string, enum: [member, admin], default: member}
     Invitation:
       type: object
       required: [user_id, role, notification_sent]
@@ -564,11 +566,11 @@ components:
         updated_at: {type: string, format: date-time}
     History:
       type: object
-      required: [id, task_id, author_id, event_type, old_values, new_values, created_at]
+      required: [id, task_id, changed_by, event_type, old_values, new_values, created_at]
       properties:
         id: {$ref: '#/components/schemas/PositiveID'}
         task_id: {$ref: '#/components/schemas/PositiveID'}
-        author_id: {$ref: '#/components/schemas/PositiveID'}
+        changed_by: {$ref: '#/components/schemas/PositiveID'}
         event_type: {type: string, example: updated}
         old_values: {type: [object, 'null'], additionalProperties: true}
         new_values: {type: [object, 'null'], additionalProperties: true}
@@ -580,8 +582,8 @@ components:
       properties: {body: {type: string, minLength: 1, maxLength: 65535}}
     Comment:
       type: object
-      required: [id, task_id, author_id, body, created_at]
-      properties: {id: {$ref: '#/components/schemas/PositiveID'}, task_id: {$ref: '#/components/schemas/PositiveID'}, author_id: {$ref: '#/components/schemas/PositiveID'}, body: {type: string}, created_at: {type: string, format: date-time}}
+      required: [id, task_id, user_id, body, created_at]
+      properties: {id: {$ref: '#/components/schemas/PositiveID'}, task_id: {$ref: '#/components/schemas/PositiveID'}, user_id: {$ref: '#/components/schemas/PositiveID'}, body: {type: string}, created_at: {type: string, format: date-time}}
     Period:
       type: object
       required: [from, to, timezone]

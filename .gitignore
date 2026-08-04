@@ -5,6 +5,7 @@
 configs/local.yaml
 
 # Build and test output
+.cache/
 bin/
 coverage.out
 *.cover

@@ -50,7 +50,7 @@ type taskResponse struct {
 type historyResponse struct {
 	ID        uint64          `json:"id"`
 	TaskID    uint64          `json:"task_id"`
-	AuthorID  uint64          `json:"author_id"`
+	ChangedBy uint64          `json:"changed_by"`
 	EventType string          `json:"event_type"`
 	OldValues json.RawMessage `json:"old_values"`
 	NewValues json.RawMessage `json:"new_values"`
@@ -62,7 +62,7 @@ type createCommentRequest struct {
 type commentResponse struct {
 	ID        uint64    `json:"id"`
 	TaskID    uint64    `json:"task_id"`
-	AuthorID  uint64    `json:"author_id"`
+	UserID    uint64    `json:"user_id"`
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -216,7 +216,7 @@ func (h *taskHandler) item(w http.ResponseWriter, r *http.Request) {
 		}
 		items := make([]historyResponse, 0, len(result.Items))
 		for _, entry := range result.Items {
-			items = append(items, historyResponse{ID: entry.ID, TaskID: entry.TaskID, AuthorID: entry.AuthorID, EventType: entry.EventType, OldValues: entry.OldValues, NewValues: entry.NewValues, CreatedAt: entry.CreatedAt})
+			items = append(items, historyResponse{ID: entry.ID, TaskID: entry.TaskID, ChangedBy: entry.ChangedBy, EventType: entry.EventType, OldValues: entry.OldValues, NewValues: entry.NewValues, CreatedAt: entry.CreatedAt})
 		}
 		WriteSuccess(w, http.StatusOK, pageResponse{Items: items, Page: result.Page, PageSize: result.PageSize, Total: result.Total})
 		return
@@ -313,5 +313,5 @@ func toTaskResponse(t domain.Task) taskResponse {
 }
 
 func toCommentResponse(comment domain.TaskComment) commentResponse {
-	return commentResponse{ID: comment.ID, TaskID: comment.TaskID, AuthorID: comment.AuthorID, Body: comment.Body, CreatedAt: comment.CreatedAt}
+	return commentResponse{ID: comment.ID, TaskID: comment.TaskID, UserID: comment.UserID, Body: comment.Body, CreatedAt: comment.CreatedAt}
 }

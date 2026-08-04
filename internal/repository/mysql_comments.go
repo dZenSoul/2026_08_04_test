@@ -17,7 +17,7 @@ func NewMySQLCommentRepository(db *sql.DB) *MySQLCommentRepository {
 
 func scanComment(row interface{ Scan(...any) error }) (domain.TaskComment, error) {
 	var comment domain.TaskComment
-	err := row.Scan(&comment.ID, &comment.TaskID, &comment.AuthorID, &comment.Body, &comment.CreatedAt)
+	err := row.Scan(&comment.ID, &comment.TaskID, &comment.UserID, &comment.Body, &comment.CreatedAt)
 	return comment, err
 }
 
@@ -50,7 +50,7 @@ func (r *MySQLCommentRepository) Create(ctx context.Context, actorID, taskID uin
 	if _, err = memberRoleTx(ctx, tx, teamID, actorID); err != nil {
 		return comment, err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO task_comments (task_id, author_id, body) VALUES (?, ?, ?)`, taskID, actorID, body)
+	result, err := tx.ExecContext(ctx, `INSERT INTO task_comments (task_id, user_id, body) VALUES (?, ?, ?)`, taskID, actorID, body)
 	if err != nil {
 		return comment, fmt.Errorf("create task comment: %w", err)
 	}
@@ -58,7 +58,7 @@ func (r *MySQLCommentRepository) Create(ctx context.Context, actorID, taskID uin
 	if err != nil {
 		return comment, fmt.Errorf("read created comment ID: %w", err)
 	}
-	comment, err = scanComment(tx.QueryRowContext(ctx, `SELECT id, task_id, author_id, body, created_at FROM task_comments WHERE id=?`, id))
+	comment, err = scanComment(tx.QueryRowContext(ctx, `SELECT id, task_id, user_id, body, created_at FROM task_comments WHERE id=?`, id))
 	if err != nil {
 		return comment, fmt.Errorf("read created comment: %w", err)
 	}
@@ -87,7 +87,7 @@ func (r *MySQLCommentRepository) List(ctx context.Context, actorID, taskID uint6
 	if err = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_comments WHERE task_id=?`, taskID).Scan(&total); err != nil {
 		return domain.CommentPage{}, fmt.Errorf("count task comments: %w", err)
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT id, task_id, author_id, body, created_at FROM task_comments WHERE task_id=? ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`, taskID, pageSize, (page-1)*pageSize)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, task_id, user_id, body, created_at FROM task_comments WHERE task_id=? ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`, taskID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return domain.CommentPage{}, fmt.Errorf("list task comments: %w", err)
 	}

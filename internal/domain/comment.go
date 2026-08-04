@@ -5,7 +5,7 @@ import "time"
 type TaskComment struct {
 	ID        uint64
 	TaskID    uint64
-	AuthorID  uint64
+	UserID    uint64
 	Body      string
 	CreatedAt time.Time
 }
