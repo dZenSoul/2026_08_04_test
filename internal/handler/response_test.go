@@ -1,14 +1,20 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/dzensoul/taskservice/internal/domain"
 )
+
+type checkerFunc func(context.Context) error
+
+func (f checkerFunc) Ping(ctx context.Context) error { return f(ctx) }
 
 func TestRouterHealthUsesVersionedPrefixAndEnvelope(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
@@ -40,6 +46,26 @@ func TestRouterReturnsJSONForUnknownRoute(t *testing.T) {
 	}
 	if got := recorder.Header().Get(ContentTypeHeader); got != "application/json; charset=utf-8" {
 		t.Errorf("content type = %q", got)
+	}
+}
+
+func TestLivenessDoesNotDependOnStorage(t *testing.T) {
+	failing := checkerFunc(func(context.Context) error { return errors.New("connection refused at secret-host") })
+	router := NewRouter(map[string]HealthChecker{"mysql": failing})
+
+	live := httptest.NewRecorder()
+	router.ServeHTTP(live, httptest.NewRequest(http.MethodGet, "/api/v1/health/live", nil))
+	if live.Code != http.StatusOK {
+		t.Fatalf("liveness status = %d, want 200", live.Code)
+	}
+
+	ready := httptest.NewRecorder()
+	router.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/api/v1/health/ready", nil))
+	if ready.Code != http.StatusServiceUnavailable {
+		t.Fatalf("readiness status = %d, want 503", ready.Code)
+	}
+	if strings.Contains(ready.Body.String(), "secret-host") {
+		t.Fatalf("readiness leaked dependency error: %s", ready.Body.String())
 	}
 }
 

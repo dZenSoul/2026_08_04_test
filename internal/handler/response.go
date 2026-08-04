@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -68,19 +69,31 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 type Router struct {
-	mux *http.ServeMux
+	mux       *http.ServeMux
+	readiness map[string]HealthChecker
 }
 
-func NewRouter() http.Handler {
-	router := &Router{mux: http.NewServeMux()}
+type HealthChecker interface {
+	Ping(ctx context.Context) error
+}
+
+func NewRouter(checkers ...map[string]HealthChecker) http.Handler {
+	router := &Router{mux: http.NewServeMux(), readiness: map[string]HealthChecker{}}
+	if len(checkers) > 0 {
+		router.readiness = checkers[0]
+	}
 	router.mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 			return
 		}
-		router.health(w, r)
+		router.liveness(w, r)
 	})
+	router.mux.HandleFunc("/api/v1/health/live", router.getOnly(router.liveness))
+	router.mux.HandleFunc("/api/v1/health/ready", router.getOnly(router.ready))
+	router.mux.HandleFunc("/livez", router.getOnly(router.liveness))
+	router.mux.HandleFunc("/readyz", router.getOnly(router.ready))
 	router.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		WriteError(w, http.StatusNotFound, "not_found", "route not found")
 	})
@@ -88,6 +101,10 @@ func NewRouter() http.Handler {
 }
 
 func (router *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/livez" || r.URL.Path == "/readyz" {
+		router.mux.ServeHTTP(w, r)
+		return
+	}
 	if r.URL.Path == "/api/v1" || r.URL.Path == "/api/v1/" {
 		WriteSuccess(w, http.StatusOK, map[string]string{"service": "taskservice"})
 		return
@@ -99,6 +116,27 @@ func (router *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	router.mux.ServeHTTP(w, r)
 }
 
-func (router *Router) health(w http.ResponseWriter, _ *http.Request) {
+func (router *Router) getOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (router *Router) liveness(w http.ResponseWriter, _ *http.Request) {
 	WriteSuccess(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (router *Router) ready(w http.ResponseWriter, r *http.Request) {
+	for name, checker := range router.readiness {
+		if err := checker.Ping(r.Context()); err != nil {
+			WriteError(w, http.StatusServiceUnavailable, "not_ready", name+" is unavailable")
+			return
+		}
+	}
+	WriteSuccess(w, http.StatusOK, map[string]string{"status": "ready"})
 }

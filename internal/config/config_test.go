@@ -15,6 +15,20 @@ server:
   write_timeout: 10s
   idle_timeout: 1m
   shutdown_timeout: 8s
+mysql:
+  dsn: "user:pass@tcp(localhost:3306)/tasks?timeout=5s"
+  max_open_conns: 25
+  max_idle_conns: 10
+  conn_max_lifetime: 30m
+  conn_max_idle_time: 5m
+  ping_timeout: 3s
+redis:
+  address: "localhost:6379"
+  database: 0
+  dial_timeout: 5s
+  read_timeout: 3s
+  write_timeout: 3s
+  ping_timeout: 3s
 log:
   level: info
 `
@@ -24,6 +38,8 @@ func TestLoadAndEnvironmentOverride(t *testing.T) {
 	t.Setenv("APP_SERVER_ADDRESS", ":9090")
 	t.Setenv("APP_SERVER_READ_TIMEOUT", "12s")
 	t.Setenv("APP_LOG_LEVEL", "debug")
+	t.Setenv("APP_MYSQL_MAX_OPEN_CONNS", "50")
+	t.Setenv("APP_REDIS_DATABASE", "2")
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -37,6 +53,9 @@ func TestLoadAndEnvironmentOverride(t *testing.T) {
 	}
 	if cfg.Log.Level != "debug" {
 		t.Errorf("log level = %q, want debug", cfg.Log.Level)
+	}
+	if cfg.MySQL.MaxOpenConns != 50 || cfg.Redis.Database != 2 {
+		t.Errorf("storage environment overrides were not applied: mysql=%d redis=%d", cfg.MySQL.MaxOpenConns, cfg.Redis.Database)
 	}
 }
 

@@ -10,6 +10,9 @@ coverage.out
 *.exe
 *.test
 .gocache/
+.gomodcache/
+.gopath/
+.dockerconfig/
 .gotmp/
 .appdata/
 .localappdata/

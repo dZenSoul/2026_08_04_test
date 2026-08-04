@@ -45,3 +45,22 @@ API доступен с префиксом `/api/v1`. Для проверки с
 go test ./...
 go build ./...
 ```
+
+## Docker Compose and health probes
+
+Copy `.env.example` to `.env` if you want to override local development ports
+or credentials, then start the complete stack:
+
+```sh
+docker compose up --build
+```
+
+MySQL data is stored in the named `mysql_data` volume. The API exposes separate
+process and dependency checks:
+
+- `GET /livez` or `GET /api/v1/health/live` checks only the API process.
+- `GET /readyz` or `GET /api/v1/health/ready` checks MySQL and Redis.
+
+Storage settings can be overridden with `APP_MYSQL_*` and `APP_REDIS_*`
+variables. See `configs/config.yaml` and `.env.example` for pool and timeout
+settings, addresses, databases, and credentials.

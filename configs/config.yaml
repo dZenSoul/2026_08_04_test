@@ -4,5 +4,20 @@ server:
   write_timeout: 10s
   idle_timeout: 60s
   shutdown_timeout: 10s
+mysql:
+  dsn: "taskservice:taskservice@tcp(localhost:3306)/taskservice?parseTime=true&timeout=5s&readTimeout=5s&writeTimeout=5s"
+  max_open_conns: 25
+  max_idle_conns: 10
+  conn_max_lifetime: 30m
+  conn_max_idle_time: 5m
+  ping_timeout: 3s
+redis:
+  address: "localhost:6379"
+  password: ""
+  database: 0
+  dial_timeout: 5s
+  read_timeout: 3s
+  write_timeout: 3s
+  ping_timeout: 3s
 log:
   level: info

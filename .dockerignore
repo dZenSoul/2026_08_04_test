@@ -1,0 +1,11 @@
+.git
+.gitignore
+.env
+.appdata
+.gocache
+.gotmp
+.localappdata
+tasks
+README.md
+PLAN.md
+task.txt

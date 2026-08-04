@@ -14,6 +14,8 @@ import (
 	"github.com/dzensoul/taskservice/internal/config"
 	"github.com/dzensoul/taskservice/internal/handler"
 	"github.com/dzensoul/taskservice/internal/middleware"
+	mysqlstore "github.com/dzensoul/taskservice/internal/storage/mysql"
+	redisstore "github.com/dzensoul/taskservice/internal/storage/redis"
 )
 
 func main() {
@@ -27,8 +29,26 @@ func main() {
 	}
 
 	logger := newLogger(cfg.Log.Level)
+	startupCtx, startupCancel := context.WithTimeout(context.Background(), cfg.MySQL.PingTimeout+cfg.Redis.PingTimeout)
+	defer startupCancel()
+	mysqlClient, err := mysqlstore.New(startupCtx, cfg.MySQL)
+	if err != nil {
+		logger.Error("required dependency unavailable", "dependency", "mysql", "error", err)
+		os.Exit(1)
+	}
+	defer mysqlClient.Close()
+	redisClient, err := redisstore.New(startupCtx, cfg.Redis)
+	if err != nil {
+		logger.Error("required dependency unavailable", "dependency", "redis", "error", err)
+		os.Exit(1)
+	}
+	defer redisClient.Close()
+
 	application := middleware.Chain(
-		handler.NewRouter(),
+		handler.NewRouter(map[string]handler.HealthChecker{
+			"mysql": mysqlClient,
+			"redis": redisClient,
+		}),
 		middleware.RequestID,
 		middleware.AccessLog(logger),
 		middleware.Recovery(logger),
