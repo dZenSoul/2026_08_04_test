@@ -53,6 +53,7 @@ func main() {
 	users := repository.NewMySQLUserRepository(mysqlClient.DB())
 	teams := repository.NewMySQLTeamRepository(mysqlClient.DB())
 	tasks := repository.NewMySQLTaskRepository(mysqlClient.DB())
+	comments := repository.NewMySQLCommentRepository(mysqlClient.DB())
 	authService := service.NewAuthService(users, tokens)
 	emailSender, err := service.NewHTTPEmailSender(cfg.Email.URL, cfg.Email.Timeout, service.CircuitBreakerConfig{FailureThreshold: cfg.Email.FailureThreshold, ResetTimeout: cfg.Email.ResetTimeout})
 	if err != nil {
@@ -61,9 +62,10 @@ func main() {
 	}
 	teamService := service.NewTeamService(teams, users, emailSender)
 	taskService := service.NewTaskService(tasks)
+	commentService := service.NewCommentService(comments)
 	authEndpoints := handler.NewAuthEndpoints(authService)
 	teamEndpoints := handler.NewTeamEndpoints(teamService)
-	taskEndpoints := handler.NewTaskEndpoints(taskService)
+	taskEndpoints := handler.NewTaskEndpoints(taskService, commentService)
 	anonymousLimiter := middleware.NewRateLimiter(cfg.Auth.AnonymousRateLimit, cfg.Auth.RateLimitWindow)
 	privateLimiter := middleware.NewRateLimiter(cfg.Auth.PrivateRateLimit, cfg.Auth.RateLimitWindow)
 	authEndpoints.Register = anonymousLimiter.ByIP(authEndpoints.Register)

@@ -17,7 +17,10 @@ type TaskEndpoints struct {
 	Collection http.Handler
 	Item       http.Handler
 }
-type taskHandler struct{ service *service.TaskService }
+type taskHandler struct {
+	service  *service.TaskService
+	comments *service.CommentService
+}
 
 type createTaskRequest struct {
 	TeamID      uint64            `json:"team_id"`
@@ -53,6 +56,16 @@ type historyResponse struct {
 	NewValues json.RawMessage `json:"new_values"`
 	CreatedAt time.Time       `json:"created_at"`
 }
+type createCommentRequest struct {
+	Body string `json:"body"`
+}
+type commentResponse struct {
+	ID        uint64    `json:"id"`
+	TaskID    uint64    `json:"task_id"`
+	AuthorID  uint64    `json:"author_id"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+}
 type pageResponse struct {
 	Items    any    `json:"items"`
 	Page     int    `json:"page"`
@@ -60,8 +73,11 @@ type pageResponse struct {
 	Total    uint64 `json:"total"`
 }
 
-func NewTaskEndpoints(s *service.TaskService) TaskEndpoints {
+func NewTaskEndpoints(s *service.TaskService, commentServices ...*service.CommentService) TaskEndpoints {
 	h := &taskHandler{service: s}
+	if len(commentServices) > 0 {
+		h.comments = commentServices[0]
+	}
 	return TaskEndpoints{Collection: http.HandlerFunc(h.collection), Item: http.HandlerFunc(h.item)}
 }
 
@@ -175,6 +191,10 @@ func (h *taskHandler) item(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hasSuffix {
+		if suffix == "comments" && h.comments != nil {
+			h.taskComments(w, r, actor, taskID)
+			return
+		}
 		if suffix != "history" || r.Method != http.MethodGet {
 			WriteError(w, http.StatusNotFound, "not_found", "route not found")
 			return
@@ -223,6 +243,47 @@ func (h *taskHandler) item(w http.ResponseWriter, r *http.Request) {
 	WriteSuccess(w, http.StatusOK, toTaskResponse(task))
 }
 
+func (h *taskHandler) taskComments(w http.ResponseWriter, r *http.Request, actorID, taskID uint64) {
+	switch r.Method {
+	case http.MethodPost:
+		var request createCommentRequest
+		if decodeRequest(w, r, &request) != nil {
+			WriteError(w, http.StatusBadRequest, "validation_error", "invalid request body")
+			return
+		}
+		comment, err := h.comments.Create(r.Context(), actorID, taskID, request.Body)
+		if err != nil {
+			WriteDomainError(w, err)
+			return
+		}
+		WriteSuccess(w, http.StatusCreated, toCommentResponse(comment))
+	case http.MethodGet:
+		page, err := parseIntDefault(r.URL.Query().Get("page"))
+		if err != nil {
+			WriteDomainError(w, err)
+			return
+		}
+		pageSize, err := parseIntDefault(r.URL.Query().Get("page_size"))
+		if err != nil {
+			WriteDomainError(w, err)
+			return
+		}
+		result, err := h.comments.List(r.Context(), actorID, taskID, page, pageSize)
+		if err != nil {
+			WriteDomainError(w, err)
+			return
+		}
+		items := make([]commentResponse, 0, len(result.Items))
+		for _, comment := range result.Items {
+			items = append(items, toCommentResponse(comment))
+		}
+		WriteSuccess(w, http.StatusOK, pageResponse{Items: items, Page: result.Page, PageSize: result.PageSize, Total: result.Total})
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	}
+}
+
 func (r updateTaskRequest) domain() (domain.UpdateTask, error) {
 	input := domain.UpdateTask{Title: r.Title, Status: r.Status}
 	if len(r.Description) > 0 {
@@ -249,4 +310,8 @@ func (r updateTaskRequest) domain() (domain.UpdateTask, error) {
 }
 func toTaskResponse(t domain.Task) taskResponse {
 	return taskResponse{ID: t.ID, TeamID: t.TeamID, CreatedBy: t.CreatedBy, AssigneeID: t.AssigneeID, Title: t.Title, Description: t.Description, Status: t.Status, CompletedAt: t.CompletedAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+}
+
+func toCommentResponse(comment domain.TaskComment) commentResponse {
+	return commentResponse{ID: comment.ID, TaskID: comment.TaskID, AuthorID: comment.AuthorID, Body: comment.Body, CreatedAt: comment.CreatedAt}
 }

@@ -29,3 +29,10 @@ type TaskRepository interface {
 	Update(ctx context.Context, actorID, taskID uint64, input domain.UpdateTask) (domain.Task, error)
 	History(ctx context.Context, actorID, taskID uint64, page, pageSize int) (domain.HistoryPage, error)
 }
+
+// CommentRepository performs task authorization together with comment storage
+// so a task cannot disappear or change teams between those operations.
+type CommentRepository interface {
+	Create(ctx context.Context, actorID, taskID uint64, body string) (domain.TaskComment, error)
+	List(ctx context.Context, actorID, taskID uint64, page, pageSize int) (domain.CommentPage, error)
+}
