@@ -78,22 +78,26 @@ type HealthChecker interface {
 }
 
 func NewRouter(checkers ...map[string]HealthChecker) http.Handler {
-	return newRouter(AuthEndpoints{}, TeamEndpoints{}, TaskEndpoints{}, checkers...)
+	return newRouter(AuthEndpoints{}, TeamEndpoints{}, TaskEndpoints{}, ReportEndpoints{}, checkers...)
 }
 
 func NewRouterWithAuth(endpoints AuthEndpoints, checkers ...map[string]HealthChecker) http.Handler {
-	return newRouter(endpoints, TeamEndpoints{}, TaskEndpoints{}, checkers...)
+	return newRouter(endpoints, TeamEndpoints{}, TaskEndpoints{}, ReportEndpoints{}, checkers...)
 }
 
 func NewRouterWithEndpoints(auth AuthEndpoints, teams TeamEndpoints, checkers ...map[string]HealthChecker) http.Handler {
-	return newRouter(auth, teams, TaskEndpoints{}, checkers...)
+	return newRouter(auth, teams, TaskEndpoints{}, ReportEndpoints{}, checkers...)
 }
 
 func NewRouterWithAllEndpoints(auth AuthEndpoints, teams TeamEndpoints, tasks TaskEndpoints, checkers ...map[string]HealthChecker) http.Handler {
-	return newRouter(auth, teams, tasks, checkers...)
+	return newRouter(auth, teams, tasks, ReportEndpoints{}, checkers...)
 }
 
-func newRouter(endpoints AuthEndpoints, teams TeamEndpoints, tasks TaskEndpoints, checkers ...map[string]HealthChecker) http.Handler {
+func NewRouterWithReportEndpoints(auth AuthEndpoints, teams TeamEndpoints, tasks TaskEndpoints, reports ReportEndpoints, checkers ...map[string]HealthChecker) http.Handler {
+	return newRouter(auth, teams, tasks, reports, checkers...)
+}
+
+func newRouter(endpoints AuthEndpoints, teams TeamEndpoints, tasks TaskEndpoints, reports ReportEndpoints, checkers ...map[string]HealthChecker) http.Handler {
 	router := &Router{mux: http.NewServeMux(), readiness: map[string]HealthChecker{}}
 	if len(checkers) > 0 {
 		router.readiness = checkers[0]
@@ -130,6 +134,9 @@ func newRouter(endpoints AuthEndpoints, teams TeamEndpoints, tasks TaskEndpoints
 	}
 	if tasks.Item != nil {
 		router.mux.Handle("/api/v1/tasks/", tasks.Item)
+	}
+	if reports.Collection != nil {
+		router.mux.Handle("/api/v1/reports/", reports.Collection)
 	}
 	router.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		WriteError(w, http.StatusNotFound, "not_found", "route not found")

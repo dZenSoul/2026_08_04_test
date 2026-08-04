@@ -3,6 +3,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/dzensoul/taskservice/internal/domain"
 )
@@ -35,4 +36,12 @@ type TaskRepository interface {
 type CommentRepository interface {
 	Create(ctx context.Context, actorID, taskID uint64, body string) (domain.TaskComment, error)
 	List(ctx context.Context, actorID, taskID uint64, page, pageSize int) (domain.CommentPage, error)
+}
+
+// ReportRepository performs report authorization in the same SQL statement as
+// data selection, preventing results from teams unavailable to the actor.
+type ReportRepository interface {
+	TeamActivity(ctx context.Context, actorID uint64, from, to time.Time) ([]domain.TeamActivityReport, error)
+	TopCreators(ctx context.Context, actorID uint64, from, to time.Time) ([]domain.TopCreatorReport, error)
+	AssigneeIntegrity(ctx context.Context, actorID, teamID uint64) ([]domain.AssigneeIntegrityReport, error)
 }

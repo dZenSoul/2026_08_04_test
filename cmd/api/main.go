@@ -53,6 +53,7 @@ func main() {
 	teams := repository.NewMySQLTeamRepository(mysqlClient.DB())
 	tasks := repository.NewMySQLTaskRepository(mysqlClient.DB())
 	comments := repository.NewMySQLCommentRepository(mysqlClient.DB())
+	reports := repository.NewMySQLReportRepository(mysqlClient.DB())
 	authService := service.NewAuthService(users, tokens)
 	emailSender, err := service.NewHTTPEmailSender(cfg.Email.URL, cfg.Email.Timeout, service.CircuitBreakerConfig{FailureThreshold: cfg.Email.FailureThreshold, ResetTimeout: cfg.Email.ResetTimeout})
 	if err != nil {
@@ -75,9 +76,11 @@ func main() {
 		service.WithTaskCacheObserver(cacheObserver),
 	)
 	commentService := service.NewCommentService(comments)
+	reportService := service.NewReportService(reports)
 	authEndpoints := handler.NewAuthEndpoints(authService)
 	teamEndpoints := handler.NewTeamEndpoints(teamService)
 	taskEndpoints := handler.NewTaskEndpoints(taskService, commentService)
+	reportEndpoints := handler.NewReportEndpoints(reportService)
 	anonymousLimiter := middleware.NewRateLimiter(cfg.Auth.AnonymousRateLimit, cfg.Auth.RateLimitWindow)
 	privateLimiter := middleware.NewRateLimiter(cfg.Auth.PrivateRateLimit, cfg.Auth.RateLimitWindow)
 	authEndpoints.Register = anonymousLimiter.ByIP(authEndpoints.Register)
@@ -87,9 +90,10 @@ func main() {
 	teamEndpoints.Invitation = middleware.Authenticate(tokens)(privateLimiter.ByUserID(teamEndpoints.Invitation))
 	taskEndpoints.Collection = middleware.Authenticate(tokens)(privateLimiter.ByUserID(taskEndpoints.Collection))
 	taskEndpoints.Item = middleware.Authenticate(tokens)(privateLimiter.ByUserID(taskEndpoints.Item))
+	reportEndpoints.Collection = middleware.Authenticate(tokens)(privateLimiter.ByUserID(reportEndpoints.Collection))
 
 	application := middleware.Chain(
-		handler.NewRouterWithAllEndpoints(authEndpoints, teamEndpoints, taskEndpoints, map[string]handler.HealthChecker{
+		handler.NewRouterWithReportEndpoints(authEndpoints, teamEndpoints, taskEndpoints, reportEndpoints, map[string]handler.HealthChecker{
 			"mysql": mysqlClient,
 		}),
 		middleware.RequestID,
