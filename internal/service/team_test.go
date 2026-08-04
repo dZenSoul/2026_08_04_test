@@ -1,0 +1,152 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/dzensoul/taskservice/internal/domain"
+)
+
+type memoryTeams struct {
+	teams   map[uint64]domain.Team
+	members map[uint64]map[uint64]domain.Role
+	nextID  uint64
+}
+
+func newMemoryTeams() *memoryTeams {
+	return &memoryTeams{teams: map[uint64]domain.Team{}, members: map[uint64]map[uint64]domain.Role{}, nextID: 1}
+}
+func (m *memoryTeams) CreateWithOwner(_ context.Context, team *domain.Team, ownerID uint64) error {
+	team.ID, team.OwnerID, team.Role = m.nextID, ownerID, domain.RoleOwner
+	m.nextID++
+	m.teams[team.ID] = *team
+	m.members[team.ID] = map[uint64]domain.Role{ownerID: domain.RoleOwner}
+	return nil
+}
+func (m *memoryTeams) ListByUser(_ context.Context, userID uint64) ([]domain.Team, error) {
+	result := []domain.Team{}
+	for id, members := range m.members {
+		if role, ok := members[userID]; ok {
+			team := m.teams[id]
+			team.Role = role
+			result = append(result, team)
+		}
+	}
+	return result, nil
+}
+func (m *memoryTeams) MemberRole(_ context.Context, teamID, userID uint64) (domain.Role, error) {
+	role, ok := m.members[teamID][userID]
+	if !ok {
+		return "", domain.ErrNotFound
+	}
+	return role, nil
+}
+func (m *memoryTeams) AddMember(_ context.Context, member domain.TeamMember) error {
+	if _, ok := m.members[member.TeamID][member.UserID]; ok {
+		return domain.ErrConflict
+	}
+	m.members[member.TeamID][member.UserID] = member.Role
+	return nil
+}
+
+type recordingEmail struct {
+	err   error
+	calls int
+}
+
+func (e *recordingEmail) SendTeamInvitation(context.Context, string, string) error {
+	e.calls++
+	return e.err
+}
+
+func teamFixture() (*TeamService, *memoryTeams, *memoryUsers, *recordingEmail) {
+	teams, users, email := newMemoryTeams(), newMemoryUsers(), &recordingEmail{}
+	users.users["guest@example.com"] = domain.User{ID: 4, Email: "guest@example.com"}
+	users.byID[4] = users.users["guest@example.com"]
+	teams.teams[1] = domain.Team{ID: 1, Name: "Core", OwnerID: 1}
+	teams.members[1] = map[uint64]domain.Role{1: domain.RoleOwner, 2: domain.RoleAdmin, 3: domain.RoleMember}
+	teams.nextID = 2
+	return NewTeamService(teams, users, email), teams, users, email
+}
+
+func TestRequireRoleMatrix(t *testing.T) {
+	svc, _, _, _ := teamFixture()
+	tests := []struct {
+		name    string
+		user    uint64
+		minimum domain.Role
+		allowed bool
+	}{
+		{"owner admin action", 1, domain.RoleAdmin, true}, {"admin admin action", 2, domain.RoleAdmin, true},
+		{"member member action", 3, domain.RoleMember, true}, {"member admin action", 3, domain.RoleAdmin, false},
+		{"outsider", 99, domain.RoleMember, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := svc.RequireRole(context.Background(), 1, tt.user, tt.minimum)
+			if tt.allowed && err != nil {
+				t.Fatal(err)
+			}
+			if !tt.allowed && !errors.Is(err, domain.ErrForbidden) {
+				t.Fatalf("error = %v, want forbidden", err)
+			}
+		})
+	}
+}
+
+func TestCreateMakesCreatorOwnerAndListIsMembershipScoped(t *testing.T) {
+	svc, _, _, _ := teamFixture()
+	team, err := svc.Create(context.Background(), 10, " New team ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if team.Role != domain.RoleOwner || team.OwnerID != 10 || team.Name != "New team" {
+		t.Fatalf("unexpected team: %+v", team)
+	}
+	visible, err := svc.List(context.Background(), 10)
+	if err != nil || len(visible) != 1 || visible[0].ID != team.ID {
+		t.Fatalf("visible teams = %+v, %v", visible, err)
+	}
+}
+
+func TestInviteRoleConflictAndMissingUser(t *testing.T) {
+	for _, actor := range []uint64{1, 2} {
+		svc, _, _, email := teamFixture()
+		result, err := svc.Invite(context.Background(), actor, 1, "GUEST@example.com")
+		if err != nil || result.Member.Role != domain.RoleMember || !result.NotificationSent || email.calls != 1 {
+			t.Fatalf("actor %d: result=%+v err=%v calls=%d", actor, result, err, email.calls)
+		}
+	}
+	svc, _, _, _ := teamFixture()
+	if _, err := svc.Invite(context.Background(), 3, 1, "guest@example.com"); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("member error = %v", err)
+	}
+	if _, err := svc.Invite(context.Background(), 99, 1, "guest@example.com"); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("outsider error = %v", err)
+	}
+	if _, err := svc.Invite(context.Background(), 1, 1, "missing@example.com"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing error = %v", err)
+	}
+	if _, err := svc.Invite(context.Background(), 1, 1, "guest@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Invite(context.Background(), 1, 1, "guest@example.com"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("duplicate error = %v", err)
+	}
+}
+
+func TestInviteKeepsMemberWhenEmailFails(t *testing.T) {
+	svc, teams, _, email := teamFixture()
+	email.err = domain.ErrEmailUnavailable
+	result, err := svc.Invite(context.Background(), 1, 1, "guest@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.NotificationSent {
+		t.Fatal("notification unexpectedly marked sent")
+	}
+	if teams.members[1][4] != domain.RoleMember {
+		t.Fatal("membership was not retained")
+	}
+}

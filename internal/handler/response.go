@@ -78,14 +78,18 @@ type HealthChecker interface {
 }
 
 func NewRouter(checkers ...map[string]HealthChecker) http.Handler {
-	return newRouter(AuthEndpoints{}, checkers...)
+	return newRouter(AuthEndpoints{}, TeamEndpoints{}, checkers...)
 }
 
 func NewRouterWithAuth(endpoints AuthEndpoints, checkers ...map[string]HealthChecker) http.Handler {
-	return newRouter(endpoints, checkers...)
+	return newRouter(endpoints, TeamEndpoints{}, checkers...)
 }
 
-func newRouter(endpoints AuthEndpoints, checkers ...map[string]HealthChecker) http.Handler {
+func NewRouterWithEndpoints(auth AuthEndpoints, teams TeamEndpoints, checkers ...map[string]HealthChecker) http.Handler {
+	return newRouter(auth, teams, checkers...)
+}
+
+func newRouter(endpoints AuthEndpoints, teams TeamEndpoints, checkers ...map[string]HealthChecker) http.Handler {
 	router := &Router{mux: http.NewServeMux(), readiness: map[string]HealthChecker{}}
 	if len(checkers) > 0 {
 		router.readiness = checkers[0]
@@ -110,6 +114,12 @@ func newRouter(endpoints AuthEndpoints, checkers ...map[string]HealthChecker) ht
 	}
 	if endpoints.Me != nil {
 		router.mux.Handle("/api/v1/me", endpoints.Me)
+	}
+	if teams.Collection != nil {
+		router.mux.Handle("/api/v1/teams", teams.Collection)
+	}
+	if teams.Invitation != nil {
+		router.mux.Handle("/api/v1/teams/", teams.Invitation)
 	}
 	router.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		WriteError(w, http.StatusNotFound, "not_found", "route not found")

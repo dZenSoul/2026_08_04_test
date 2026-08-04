@@ -17,7 +17,15 @@ type Config struct {
 	MySQL  MySQLConfig  `yaml:"mysql"`
 	Redis  RedisConfig  `yaml:"redis"`
 	Auth   AuthConfig   `yaml:"auth"`
+	Email  EmailConfig  `yaml:"email"`
 	Log    LogConfig    `yaml:"log"`
+}
+
+type EmailConfig struct {
+	URL              string        `yaml:"url"`
+	Timeout          time.Duration `yaml:"timeout"`
+	FailureThreshold int           `yaml:"failure_threshold"`
+	ResetTimeout     time.Duration `yaml:"reset_timeout"`
 }
 
 type AuthConfig struct {
@@ -102,6 +110,10 @@ func applyEnvironment(cfg *Config) {
 	overrideInt("APP_AUTH_ANONYMOUS_RATE_LIMIT", &cfg.Auth.AnonymousRateLimit)
 	overrideInt("APP_AUTH_PRIVATE_RATE_LIMIT", &cfg.Auth.PrivateRateLimit)
 	overrideDuration("APP_AUTH_RATE_LIMIT_WINDOW", &cfg.Auth.RateLimitWindow)
+	overrideString("APP_EMAIL_URL", &cfg.Email.URL)
+	overrideDuration("APP_EMAIL_TIMEOUT", &cfg.Email.Timeout)
+	overrideInt("APP_EMAIL_FAILURE_THRESHOLD", &cfg.Email.FailureThreshold)
+	overrideDuration("APP_EMAIL_RESET_TIMEOUT", &cfg.Email.ResetTimeout)
 	overrideString("APP_LOG_LEVEL", &cfg.Log.Level)
 }
 
@@ -193,6 +205,18 @@ func (cfg Config) Validate() error {
 	}
 	if cfg.Auth.RateLimitWindow <= 0 {
 		problems = append(problems, "auth.rate_limit_window must be positive")
+	}
+	if strings.TrimSpace(cfg.Email.URL) == "" {
+		problems = append(problems, "email.url is required")
+	}
+	if cfg.Email.Timeout <= 0 {
+		problems = append(problems, "email.timeout must be positive")
+	}
+	if cfg.Email.FailureThreshold <= 0 {
+		problems = append(problems, "email.failure_threshold must be positive")
+	}
+	if cfg.Email.ResetTimeout <= 0 {
+		problems = append(problems, "email.reset_timeout must be positive")
 	}
 	switch strings.ToLower(cfg.Log.Level) {
 	case "debug", "info", "warn", "error":

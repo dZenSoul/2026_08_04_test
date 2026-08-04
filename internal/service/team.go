@@ -1,0 +1,99 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/mail"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/dzensoul/taskservice/internal/domain"
+	"github.com/dzensoul/taskservice/internal/repository"
+)
+
+type EmailSender interface {
+	SendTeamInvitation(ctx context.Context, email, teamName string) error
+}
+
+type TeamService struct {
+	teams repository.TeamRepository
+	users repository.UserRepository
+	email EmailSender
+}
+
+func NewTeamService(teams repository.TeamRepository, users repository.UserRepository, email EmailSender) *TeamService {
+	return &TeamService{teams: teams, users: users, email: email}
+}
+
+func (s *TeamService) Create(ctx context.Context, ownerID uint64, name string) (domain.Team, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 255 {
+		return domain.Team{}, fmt.Errorf("%w: team name must contain 1 to 255 characters", domain.ErrValidation)
+	}
+	team := domain.Team{Name: name}
+	if err := s.teams.CreateWithOwner(ctx, &team, ownerID); err != nil {
+		return domain.Team{}, err
+	}
+	return team, nil
+}
+
+func (s *TeamService) List(ctx context.Context, userID uint64) ([]domain.Team, error) {
+	return s.teams.ListByUser(ctx, userID)
+}
+
+// RequireRole centralizes the role matrix. Higher roles include permissions of lower roles.
+func (s *TeamService) RequireRole(ctx context.Context, teamID, userID uint64, minimum domain.Role) error {
+	actual, err := s.teams.MemberRole(ctx, teamID, userID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.ErrForbidden
+		}
+		return err
+	}
+	rank := map[domain.Role]int{domain.RoleMember: 1, domain.RoleAdmin: 2, domain.RoleOwner: 3}
+	required, ok := rank[minimum]
+	if !ok {
+		return fmt.Errorf("unknown minimum role %q", minimum)
+	}
+	if rank[actual] < required {
+		return domain.ErrForbidden
+	}
+	return nil
+}
+
+func (s *TeamService) Invite(ctx context.Context, actorID, teamID uint64, rawEmail string) (domain.InvitationResult, error) {
+	if err := s.RequireRole(ctx, teamID, actorID, domain.RoleAdmin); err != nil {
+		return domain.InvitationResult{}, err
+	}
+	email := strings.ToLower(strings.TrimSpace(rawEmail))
+	parsed, err := mail.ParseAddress(email)
+	if err != nil || parsed.Address != email || len(email) > 320 {
+		return domain.InvitationResult{}, fmt.Errorf("%w: email is invalid", domain.ErrValidation)
+	}
+	user, err := s.users.FindByEmail(ctx, email)
+	if err != nil {
+		return domain.InvitationResult{}, err
+	}
+	teams, err := s.teams.ListByUser(ctx, actorID)
+	if err != nil {
+		return domain.InvitationResult{}, err
+	}
+	var teamName string
+	for _, team := range teams {
+		if team.ID == teamID {
+			teamName = team.Name
+			break
+		}
+	}
+	member := domain.TeamMember{TeamID: teamID, UserID: user.ID, Role: domain.RoleMember}
+	if err := s.teams.AddMember(ctx, member); err != nil {
+		return domain.InvitationResult{}, err
+	}
+	result := domain.InvitationResult{Member: member}
+	// Membership is authoritative and is not rolled back when the auxiliary email fails.
+	if s.email != nil && s.email.SendTeamInvitation(ctx, user.Email, teamName) == nil {
+		result.NotificationSent = true
+	}
+	return result, nil
+}
