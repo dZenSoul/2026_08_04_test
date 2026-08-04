@@ -1,8 +1,32 @@
 # Сервис управления задачами
 
-Базовый каркас REST API на Go для командного управления задачами.
+REST API на Go для командного управления задачами: JWT-аутентификация, роли,
+история изменений, комментарии, аналитические SQL-отчёты и отказоустойчивый кеш
+списков задач в Redis. MySQL является источником истины. Полное описание
+контрактов находится в [OpenAPI 3.1](docs/openapi.yaml).
 
-## Запуск
+## Требования и быстрый запуск
+
+Для запуска нужны Go 1.23+, Docker с Compose plugin и `golang-migrate` с
+драйвером MySQL. Скопируйте безопасный пример локальных настроек, поднимите
+зависимости, примените миграции и только затем запустите API:
+
+```sh
+cp .env.example .env
+docker compose up -d mysql redis email-mock
+migrate -path migrations -database "mysql://taskservice:change-me@tcp(localhost:3306)/taskservice" up
+docker compose up -d --build api
+curl http://localhost:8080/livez
+curl http://localhost:8080/readyz
+```
+
+Оба последних запроса должны вернуть HTTP 200. Значения в URL миграций должны
+совпадать с `MYSQL_*` в `.env`; пароль из примера предназначен только для
+локальной разработки. Логи доступны через `docker compose logs -f api`,
+остановка — `docker compose down`. Именованный том `mysql_data` сохраняет данные;
+`docker compose down -v` дополнительно и необратимо удаляет локальную БД.
+
+Для запуска API непосредственно на машине после запуска зависимостей и миграций:
 
 ```sh
 go run ./cmd/api -config configs/config.yaml
@@ -26,17 +50,6 @@ TTL равен пяти минутам и задаётся параметром 
 Redis не мешает запуску API и обработке запросов.
 
 API доступен с префиксом `/api/v1`. Для проверки состояния сервиса используется маршрут `GET /api/v1/health`.
-
-Сначала конфигурация загружается из YAML-файла. Значения переменных окружения имеют приоритет над значениями из YAML:
-
-- `APP_SERVER_ADDRESS`
-- `APP_SERVER_READ_TIMEOUT`
-- `APP_SERVER_WRITE_TIMEOUT`
-- `APP_SERVER_IDLE_TIMEOUT`
-- `APP_SERVER_SHUTDOWN_TIMEOUT`
-- `APP_LOG_LEVEL`
-
-Интервалы времени задаются в формате Go, например `5s` или `1m`. При запуске приложение проверяет все параметры HTTP-сервера и уровень логирования. Если обязательный параметр отсутствует или содержит некорректное значение, приложение завершается с понятным сообщением об ошибке.
 
 ## Формат ответов
 
@@ -78,12 +91,16 @@ Bearer-токена — `POST /api/v1/login`. Полученный токен п
 
 ## Docker Compose и проверки состояния
 
-Скопируйте `.env.example` в `.env`, если требуется переопределить локальные
-порты или учётные данные, а затем запустите весь набор сервисов:
+Для обновления схемы уже работающего локального стенда остановите API, примените
+новые миграции и запустите сервис снова:
 
 ```sh
-docker compose up --build
+docker compose stop api
+migrate -path migrations -database "mysql://taskservice:change-me@tcp(localhost:3306)/taskservice" up
+docker compose up -d api
 ```
+
+При изменённых `MYSQL_*` замените учётные данные и имя БД в URL.
 
 Данные MySQL хранятся в именованном томе `mysql_data`. API предоставляет
 отдельные проверки процесса и зависимостей:
@@ -94,6 +111,52 @@ docker compose up --build
 Параметры хранилищ можно переопределить переменными `APP_MYSQL_*` и
 `APP_REDIS_*`. Настройки пулов и тайм-аутов, адреса, имена баз данных и учётные
 данные приведены в `configs/config.yaml` и `.env.example`.
+
+## Конфигурация
+
+Сначала читается YAML из аргумента `-config`, затем значения `APP_*` заменяют
+соответствующие поля. Duration задаются в формате Go (`500ms`, `5s`, `30m`).
+Пустые обязательные значения, некорректные диапазоны и JWT secret короче 32
+символов приводят к остановке при старте.
+
+| YAML | ENV | Назначение / безопасный пример |
+| --- | --- | --- |
+| `server.address` | `APP_SERVER_ADDRESS` | Адрес listener, `:8080` |
+| `server.read_timeout` | `APP_SERVER_READ_TIMEOUT` | Чтение HTTP, `5s` |
+| `server.write_timeout` | `APP_SERVER_WRITE_TIMEOUT` | Запись HTTP, `10s` |
+| `server.idle_timeout` | `APP_SERVER_IDLE_TIMEOUT` | Keep-alive, `60s` |
+| `server.shutdown_timeout` | `APP_SERVER_SHUTDOWN_TIMEOUT` | Graceful shutdown, `10s` |
+| `server.max_request_body_bytes` | `APP_SERVER_MAX_REQUEST_BODY_BYTES` | Общий лимит тела, `1048576` |
+| `mysql.dsn` | `APP_MYSQL_DSN` | DSN без production-секрета, `user:password@tcp(localhost:3306)/db?parseTime=true` |
+| `mysql.max_open_conns` | `APP_MYSQL_MAX_OPEN_CONNS` | Максимум соединений, `25` |
+| `mysql.max_idle_conns` | `APP_MYSQL_MAX_IDLE_CONNS` | Idle-соединения, `10` |
+| `mysql.conn_max_lifetime` | `APP_MYSQL_CONN_MAX_LIFETIME` | Жизнь соединения, `30m` |
+| `mysql.conn_max_idle_time` | `APP_MYSQL_CONN_MAX_IDLE_TIME` | Idle timeout, `5m` |
+| `mysql.ping_timeout` | `APP_MYSQL_PING_TIMEOUT` | Startup/readiness ping, `3s` |
+| `redis.address` | `APP_REDIS_ADDRESS` | Адрес Redis, `localhost:6379` |
+| `redis.password` | `APP_REDIS_PASSWORD` | Пароль; пусто только без Redis auth |
+| `redis.database` | `APP_REDIS_DATABASE` | Номер БД, `0` |
+| `redis.dial_timeout` | `APP_REDIS_DIAL_TIMEOUT` | Подключение, `5s` |
+| `redis.read_timeout` | `APP_REDIS_READ_TIMEOUT` | Чтение, `3s` |
+| `redis.write_timeout` | `APP_REDIS_WRITE_TIMEOUT` | Запись, `3s` |
+| `redis.ping_timeout` | `APP_REDIS_PING_TIMEOUT` | Проверка соединения, `3s` |
+| `redis.cache_ttl` | `APP_REDIS_CACHE_TTL` | TTL списка задач, `5m` |
+| `redis.operation_timeout` | `APP_REDIS_OPERATION_TIMEOUT` | Одна cache-операция, `500ms` |
+| `auth.jwt_secret` | `APP_AUTH_JWT_SECRET` | Случайный secret ≥32 символов; не коммитить |
+| `auth.token_ttl` | `APP_AUTH_TOKEN_TTL` | Жизнь JWT, `15m` |
+| `auth.anonymous_rate_limit` | `APP_AUTH_ANONYMOUS_RATE_LIMIT` | Запросов на IP за окно, `100` |
+| `auth.private_rate_limit` | `APP_AUTH_PRIVATE_RATE_LIMIT` | Запросов на user ID за окно, `100` |
+| `auth.rate_limit_window` | `APP_AUTH_RATE_LIMIT_WINDOW` | Окно лимитера, `1m` |
+| `auth.trusted_proxies` | `APP_AUTH_TRUSTED_PROXIES` | YAML-массив / ENV CIDR через запятую; локально пусто |
+| `email.url` | `APP_EMAIL_URL` | Endpoint отправки, `http://localhost:8090/send` |
+| `email.timeout` | `APP_EMAIL_TIMEOUT` | Тайм-аут вызова, `2s` |
+| `email.failure_threshold` | `APP_EMAIL_FAILURE_THRESHOLD` | Ошибок до открытия circuit breaker, `3` |
+| `email.reset_timeout` | `APP_EMAIL_RESET_TIMEOUT` | Пауза circuit breaker, `30s` |
+| `log.level` | `APP_LOG_LEVEL` | `debug`, `info`, `warn` или `error` |
+
+Переменные Compose (`API_PORT`, `MYSQL_*`, `REDIS_PORT`, `JWT_SECRET` и другие)
+перечислены в `.env.example`; Compose преобразует их в `APP_*` контейнера API.
+Реальные пароли и токены не должны попадать в YAML, `.env.example` или README.
 
 ## Команды и роли
 
@@ -106,6 +169,21 @@ docker compose up --build
 Роли образуют иерархию `owner > admin > member`. Приглашать могут `owner` и
 `admin`; `member` и пользователь вне команды получают HTTP 403. Повторное
 членство возвращает HTTP 409, неизвестный email — HTTP 404.
+
+| Действие | owner | admin | member | Не участник |
+| --- | :---: | :---: | :---: | :---: |
+| Просмотр команды и её задач | ✓ | ✓ | ✓ | — |
+| Приглашение участника | ✓ | ✓ | — | — |
+| Создание задачи и комментария | ✓ | ✓ | ✓ | — |
+| Изменение любой задачи | ✓ | ✓ | — | — |
+| Изменение своей/назначенной задачи | ✓ | ✓ | ✓ | — |
+| История и комментарии | ✓ | ✓ | ✓ | — |
+| Общие отчёты по команде | ✓ | ✓ | ✓ | — |
+| Диагностика исполнителей | ✓ | ✓ | — | — |
+
+Для строки «изменение своей/назначенной задачи» у `member` требуется быть
+автором задачи или текущим исполнителем. Отдельных API для смены ролей, удаления
+участников и передачи владения в текущей версии нет.
 
 Добавление участника фиксируется до отправки уведомления. Email является
 вспомогательным каналом: если сервис уведомлений недоступен, членство сохраняется,
@@ -238,3 +316,26 @@ proxy адрес выбирается справа налево: доверен�
 `server.shutdown_timeout`. Главный поток дожидается результата `Shutdown` даже
 после закрытия listener; затем штатно закрываются Redis и MySQL. Истечение
 тайм-аута не приводит к бесконечному ожиданию процесса.
+
+## Архитектурные решения и ограничения
+
+- Слои разделены на HTTP handlers, service-правила, repository и storage;
+  зависимости передаются явно. MySQL хранит состояние, Redis только ускоряет
+  чтение списков, а email не участвует в атомарности членства.
+- JWT подписывается симметричным secret и не имеет серверного отзыва. Выход со
+  всех устройств требует ротации secret; индивидуальный blacklist не реализован.
+- Миграции намеренно не выполняются API при старте. Их применяет оператор до
+  развертывания; `*.down.sql` предназначены для контролируемого отката. Подробные
+  команды и правила внешних ключей приведены в [migrations/README.md](migrations/README.md).
+- Rate limiter и метрики находятся в памяти процесса. При горизонтальном
+  масштабировании лимит действует отдельно на каждый экземпляр, а метрики нужно
+  агрегировать системой мониторинга.
+- Инвалидация кеша использует поколение команды, а не удаление ключей. Старые
+  записи исчезают по TTL и до этого занимают память Redis.
+- Пагинация основана на `page/page_size`, не на cursor; при конкурентных вставках
+  содержимое соседних страниц может смещаться, хотя сортировка детерминирована.
+- Email отправляется синхронно после commit членства. Ответ 202 означает только
+  ошибку уведомления, а не незавершённое приглашение; повтор запроса даст 409.
+- Три аналитических запроса и реальные выводы `EXPLAIN ANALYZE` документированы
+  в [migrations/INDEXES.md](migrations/INDEXES.md), воспроизводимый набор данных —
+  в [migrations/explain_indexes.sql](migrations/explain_indexes.sql).

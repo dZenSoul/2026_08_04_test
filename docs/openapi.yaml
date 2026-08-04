@@ -1,0 +1,694 @@
+openapi: 3.1.0
+info:
+  title: Сервис управления задачами
+  version: 1.0.0
+  description: REST API для командной работы с задачами и аналитическими отчётами.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: System
+  - name: Auth
+  - name: Teams
+  - name: Tasks
+  - name: Reports
+paths:
+  /:
+    get:
+      tags: [System]
+      summary: Информация о сервисе
+      responses:
+        '200':
+          description: Сервис доступен
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServiceEnvelope'}
+              example: {data: {service: taskservice}, meta: {request_id: 01J4M8Z7}}
+  /api/v1/health:
+    get:
+      tags: [System]
+      summary: Базовая проверка процесса
+      responses:
+        '200': {$ref: '#/components/responses/Health'}
+  /api/v1/health/live:
+    get:
+      tags: [System]
+      summary: Liveness probe
+      responses:
+        '200': {$ref: '#/components/responses/Health'}
+  /livez:
+    get:
+      tags: [System]
+      summary: Короткий alias liveness probe
+      responses:
+        '200': {$ref: '#/components/responses/Health'}
+  /api/v1/health/ready:
+    get:
+      tags: [System]
+      summary: Readiness probe (процесс и MySQL)
+      responses:
+        '200': {$ref: '#/components/responses/Ready'}
+        '503': {$ref: '#/components/responses/NotReady'}
+  /readyz:
+    get:
+      tags: [System]
+      summary: Короткий alias readiness probe
+      responses:
+        '200': {$ref: '#/components/responses/Ready'}
+        '503': {$ref: '#/components/responses/NotReady'}
+  /metrics:
+    get:
+      tags: [System]
+      summary: Метрики Prometheus
+      responses:
+        '200':
+          description: Prometheus exposition format
+          content:
+            text/plain:
+              schema: {type: string}
+              example: "http_requests_total{method=\"GET\",route=\"/readyz\",status=\"200\"} 1\n"
+  /api/v1/register:
+    post:
+      tags: [Auth]
+      summary: Регистрация пользователя
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterRequest'}
+            example: {email: user@example.com, password: correct-horse, name: Иван}
+      responses:
+        '201': {$ref: '#/components/responses/UserCreated'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/login:
+    post:
+      tags: [Auth]
+      summary: Получение JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+            example: {email: user@example.com, password: correct-horse}
+      responses:
+        '200':
+          description: Токен выдан
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TokenEnvelope'}
+              example: {data: {token: eyJhbGciOiJIUzI1NiJ9.example.signature, token_type: Bearer}, meta: {request_id: 01J4M8Z7}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/me:
+    get:
+      tags: [Auth]
+      summary: Текущий пользователь
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/UserOK'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/teams:
+    get:
+      tags: [Teams]
+      summary: Команды текущего пользователя
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Список команд с ролью пользователя
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TeamListEnvelope'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    post:
+      tags: [Teams]
+      summary: Создать команду
+      description: Автор становится owner.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateTeamRequest'}
+            example: {name: Platform}
+      responses:
+        '201':
+          description: Команда создана
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TeamEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/teams/{id}/invite:
+    post:
+      tags: [Teams]
+      summary: Добавить зарегистрированного пользователя в команду
+      description: Доступно owner и admin. Членство фиксируется даже при ошибке отправки email; в таком случае возвращается 202.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/TeamID'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InviteRequest'}
+            example: {email: colleague@example.com}
+      responses:
+        '201': {$ref: '#/components/responses/InvitationCreated'}
+        '202': {$ref: '#/components/responses/InvitationAccepted'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/tasks:
+    get:
+      tags: [Tasks]
+      summary: Список задач команды
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: team_id
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/PositiveID'}
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/TaskStatus'}
+        - name: assignee_id
+          in: query
+          schema: {$ref: '#/components/schemas/PositiveID'}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PageSize'}
+      responses:
+        '200':
+          description: Страница задач
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskPageEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    post:
+      tags: [Tasks]
+      summary: Создать задачу
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateTaskRequest'}
+            example: {team_id: 1, assignee_id: 2, title: Обновить документацию, description: Сверить с API, status: todo}
+      responses:
+        '201':
+          description: Задача создана
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/tasks/{id}:
+    put:
+      tags: [Tasks]
+      summary: Частично изменить задачу
+      description: Несмотря на PUT, меняются только переданные поля. null очищает description или assignee_id. Переход в done задаёт completed_at, повторное открытие очищает его.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/TaskID'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateTaskRequest'}
+            example: {status: done, description: null}
+      responses:
+        '200':
+          description: Задача изменена
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TaskEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/tasks/{id}/history:
+    get:
+      tags: [Tasks]
+      summary: История изменений задачи
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/TaskID'}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PageSize'}
+      responses:
+        '200':
+          description: Страница событий аудита
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HistoryPageEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/tasks/{id}/comments:
+    get:
+      tags: [Tasks]
+      summary: Комментарии к задаче
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/TaskID'}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PageSize'}
+      responses:
+        '200':
+          description: Страница комментариев
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommentPageEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+    post:
+      tags: [Tasks]
+      summary: Добавить комментарий
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/TaskID'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateCommentRequest'}
+            example: {body: Готово к проверке}
+      responses:
+        '201':
+          description: Комментарий создан
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommentEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/reports/teams:
+    get:
+      tags: [Reports]
+      summary: Активность доступных команд за семь локальных дней
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: as_of
+          in: query
+          description: Конец периода; по умолчанию текущее время.
+          schema: {type: string, format: date-time}
+        - {$ref: '#/components/parameters/Timezone'}
+      responses:
+        '200':
+          description: Отчёт
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TeamReportEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/reports/top-creators:
+    get:
+      tags: [Reports]
+      summary: Top-3 создателей задач по каждой доступной команде
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: month
+          in: query
+          required: true
+          description: Локальный календарный месяц в формате YYYY-MM.
+          schema: {type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', example: 2026-07}
+        - {$ref: '#/components/parameters/Timezone'}
+      responses:
+        '200':
+          description: Отчёт
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TopCreatorsEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+  /api/v1/reports/assignee-integrity:
+    get:
+      tags: [Reports]
+      summary: Задачи с исполнителем вне команды
+      description: Доступно owner и admin указанной команды.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: team_id
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/PositiveID'}
+      responses:
+        '200':
+          description: Диагностический отчёт
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IntegrityEnvelope'}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    TeamID:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/PositiveID'}
+    TaskID:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/PositiveID'}
+    Page:
+      name: page
+      in: query
+      schema: {type: integer, minimum: 1, default: 1}
+    PageSize:
+      name: page_size
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+    Timezone:
+      name: timezone
+      in: query
+      description: Имя зоны IANA Time Zone Database.
+      schema: {type: string, default: UTC, example: Europe/Moscow}
+  responses:
+    Health:
+      description: Процесс работает
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/HealthEnvelope'}
+          example: {data: {status: ok}, meta: {request_id: 01J4M8Z7}}
+    Ready:
+      description: Сервис готов
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/HealthEnvelope'}
+          example: {data: {status: ready}, meta: {request_id: 01J4M8Z7}}
+    NotReady:
+      description: MySQL или приложение не готовы
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {error: {code: not_ready, message: application is unavailable}, meta: {request_id: 01J4M8Z7}}
+    UserCreated:
+      description: Пользователь зарегистрирован
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UserEnvelope'}
+          example: {data: {id: 1, email: user@example.com, name: Иван}, meta: {request_id: 01J4M8Z7}}
+    UserOK:
+      description: Пользователь найден
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/UserEnvelope'}
+    InvitationCreated:
+      description: Участник добавлен, уведомление отправлено
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/InvitationEnvelope'}
+          example: {data: {user_id: 2, role: member, notification_sent: true}, meta: {request_id: 01J4M8Z7}}
+    InvitationAccepted:
+      description: Участник добавлен, но уведомление не отправлено
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/InvitationEnvelope'}
+          example: {data: {user_id: 2, role: member, notification_sent: false}, meta: {request_id: 01J4M8Z7}}
+    ValidationError: {$ref: '#/components/responses/Error400'}
+    Error400:
+      description: Ошибка формата или валидации
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {error: {code: validation_error, message: validation failed}, meta: {request_id: 01J4M8Z7}}
+    Unauthorized:
+      description: JWT отсутствует или недействителен
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {error: {code: unauthorized, message: authentication required}, meta: {request_id: 01J4M8Z7}}
+    Forbidden:
+      description: Недостаточно прав
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {error: {code: forbidden, message: forbidden}, meta: {request_id: 01J4M8Z7}}
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {error: {code: not_found, message: resource not found}, meta: {request_id: 01J4M8Z7}}
+    Conflict:
+      description: Конфликт уникальности или состояния
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {error: {code: conflict, message: resource conflict}, meta: {request_id: 01J4M8Z7}}
+    RateLimited:
+      description: Лимит запросов превышен
+      headers:
+        Retry-After: {schema: {type: integer}, description: Секунды до повторной попытки}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+          example: {error: {code: rate_limit_exceeded, message: rate limit exceeded}, meta: {request_id: 01J4M8Z7}}
+  schemas:
+    PositiveID: {type: integer, format: int64, minimum: 1}
+    TaskStatus: {type: string, enum: [todo, in_progress, done]}
+    Role: {type: string, enum: [owner, admin, member]}
+    Metadata:
+      type: object
+      required: [request_id]
+      properties: {request_id: {type: string}}
+    Error:
+      type: object
+      required: [code, message]
+      properties: {code: {type: string}, message: {type: string}}
+    ErrorEnvelope:
+      type: object
+      required: [error, meta]
+      properties: {error: {$ref: '#/components/schemas/Error'}, meta: {$ref: '#/components/schemas/Metadata'}}
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, name]
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        password: {type: string, format: password, minLength: 8, maxLength: 72}
+        name: {type: string, minLength: 1, maxLength: 255}
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        password: {type: string, format: password}
+    User:
+      type: object
+      required: [id, email, name]
+      properties: {id: {$ref: '#/components/schemas/PositiveID'}, email: {type: string, format: email}, name: {type: string}}
+    Team:
+      type: object
+      required: [id, name, owner_id, role]
+      properties: {id: {$ref: '#/components/schemas/PositiveID'}, name: {type: string}, owner_id: {$ref: '#/components/schemas/PositiveID'}, role: {$ref: '#/components/schemas/Role'}}
+    CreateTeamRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties: {name: {type: string, minLength: 1, maxLength: 255}}
+    InviteRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties: {email: {type: string, format: email, maxLength: 320}}
+    Invitation:
+      type: object
+      required: [user_id, role, notification_sent]
+      properties: {user_id: {$ref: '#/components/schemas/PositiveID'}, role: {$ref: '#/components/schemas/Role'}, notification_sent: {type: boolean}}
+    CreateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [team_id, title]
+      properties:
+        team_id: {$ref: '#/components/schemas/PositiveID'}
+        assignee_id: {anyOf: [{$ref: '#/components/schemas/PositiveID'}, {type: 'null'}]}
+        title: {type: string, minLength: 1, maxLength: 255}
+        description: {type: [string, 'null'], maxLength: 65535}
+        status: {$ref: '#/components/schemas/TaskStatus'}
+    UpdateTaskRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: {type: string, minLength: 1, maxLength: 255}
+        description: {type: [string, 'null'], maxLength: 65535}
+        assignee_id: {anyOf: [{$ref: '#/components/schemas/PositiveID'}, {type: 'null'}]}
+        status: {$ref: '#/components/schemas/TaskStatus'}
+    Task:
+      type: object
+      required: [id, team_id, created_by, assignee_id, title, description, status, completed_at, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/PositiveID'}
+        team_id: {$ref: '#/components/schemas/PositiveID'}
+        created_by: {$ref: '#/components/schemas/PositiveID'}
+        assignee_id: {anyOf: [{$ref: '#/components/schemas/PositiveID'}, {type: 'null'}]}
+        title: {type: string}
+        description: {type: [string, 'null']}
+        status: {$ref: '#/components/schemas/TaskStatus'}
+        completed_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    History:
+      type: object
+      required: [id, task_id, author_id, event_type, old_values, new_values, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/PositiveID'}
+        task_id: {$ref: '#/components/schemas/PositiveID'}
+        author_id: {$ref: '#/components/schemas/PositiveID'}
+        event_type: {type: string, example: updated}
+        old_values: {type: [object, 'null'], additionalProperties: true}
+        new_values: {type: [object, 'null'], additionalProperties: true}
+        created_at: {type: string, format: date-time}
+    CreateCommentRequest:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties: {body: {type: string, minLength: 1, maxLength: 65535}}
+    Comment:
+      type: object
+      required: [id, task_id, author_id, body, created_at]
+      properties: {id: {$ref: '#/components/schemas/PositiveID'}, task_id: {$ref: '#/components/schemas/PositiveID'}, author_id: {$ref: '#/components/schemas/PositiveID'}, body: {type: string}, created_at: {type: string, format: date-time}}
+    Period:
+      type: object
+      required: [from, to, timezone]
+      properties: {from: {type: string, format: date-time}, to: {type: string, format: date-time}, timezone: {type: string}}
+    TeamActivity:
+      type: object
+      required: [team_id, team_name, member_count, completed_tasks]
+      properties: {team_id: {$ref: '#/components/schemas/PositiveID'}, team_name: {type: string}, member_count: {type: integer, minimum: 0}, completed_tasks: {type: integer, minimum: 0}}
+    TopCreator:
+      type: object
+      required: [team_id, team_name, user_id, user_name, task_count, rank]
+      properties: {team_id: {$ref: '#/components/schemas/PositiveID'}, team_name: {type: string}, user_id: {$ref: '#/components/schemas/PositiveID'}, user_name: {type: string}, task_count: {type: integer, minimum: 0}, rank: {type: integer, minimum: 1, maximum: 3}}
+    IntegrityItem:
+      type: object
+      required: [task_id, team_id, assignee_id, title]
+      properties: {task_id: {$ref: '#/components/schemas/PositiveID'}, team_id: {$ref: '#/components/schemas/PositiveID'}, assignee_id: {$ref: '#/components/schemas/PositiveID'}, title: {type: string}}
+    Page:
+      type: object
+      required: [items, page, page_size, total]
+      properties: {items: {type: array, items: {}}, page: {type: integer}, page_size: {type: integer}, total: {type: integer, minimum: 0}}
+    ServiceEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: object, required: [service], properties: {service: {type: string}}}
+        meta: {$ref: '#/components/schemas/Metadata'}
+    HealthEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: object, required: [status], properties: {status: {type: string, enum: [ok, ready]}}}
+        meta: {$ref: '#/components/schemas/Metadata'}
+    GenericEnvelope:
+      type: object
+      required: [data, meta]
+      properties: {data: {type: object}, meta: {$ref: '#/components/schemas/Metadata'}}
+    UserEnvelope:
+      type: object
+      required: [data, meta]
+      properties: {data: {$ref: '#/components/schemas/User'}, meta: {$ref: '#/components/schemas/Metadata'}}
+    TokenEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [token, token_type]
+          properties: {token: {type: string}, token_type: {type: string, const: Bearer}}
+        meta: {$ref: '#/components/schemas/Metadata'}
+    TeamEnvelope:
+      type: object
+      required: [data, meta]
+      properties: {data: {$ref: '#/components/schemas/Team'}, meta: {$ref: '#/components/schemas/Metadata'}}
+    InvitationEnvelope:
+      type: object
+      required: [data, meta]
+      properties: {data: {$ref: '#/components/schemas/Invitation'}, meta: {$ref: '#/components/schemas/Metadata'}}
+    TaskEnvelope:
+      type: object
+      required: [data, meta]
+      properties: {data: {$ref: '#/components/schemas/Task'}, meta: {$ref: '#/components/schemas/Metadata'}}
+    CommentEnvelope:
+      type: object
+      required: [data, meta]
+      properties: {data: {$ref: '#/components/schemas/Comment'}, meta: {$ref: '#/components/schemas/Metadata'}}
+    TeamListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {type: array, items: {$ref: '#/components/schemas/Team'}}
+        meta: {$ref: '#/components/schemas/Metadata'}
+    TaskPageEnvelope:
+      allOf:
+        - {$ref: '#/components/schemas/GenericEnvelope'}
+        - {properties: {data: {allOf: [{$ref: '#/components/schemas/Page'}], properties: {items: {type: array, items: {$ref: '#/components/schemas/Task'}}}}}}
+    HistoryPageEnvelope:
+      allOf:
+        - {$ref: '#/components/schemas/GenericEnvelope'}
+        - {properties: {data: {allOf: [{$ref: '#/components/schemas/Page'}], properties: {items: {type: array, items: {$ref: '#/components/schemas/History'}}}}}}
+    CommentPageEnvelope:
+      allOf:
+        - {$ref: '#/components/schemas/GenericEnvelope'}
+        - {properties: {data: {allOf: [{$ref: '#/components/schemas/Page'}], properties: {items: {type: array, items: {$ref: '#/components/schemas/Comment'}}}}}}
+    TeamReportEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [items, period]
+          properties: {items: {type: array, items: {$ref: '#/components/schemas/TeamActivity'}}, period: {$ref: '#/components/schemas/Period'}}
+        meta: {$ref: '#/components/schemas/Metadata'}
+    TopCreatorsEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [items, period]
+          properties: {items: {type: array, items: {$ref: '#/components/schemas/TopCreator'}}, period: {$ref: '#/components/schemas/Period'}}
+        meta: {$ref: '#/components/schemas/Metadata'}
+    IntegrityEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [items]
+          properties: {items: {type: array, items: {$ref: '#/components/schemas/IntegrityItem'}}}
+        meta: {$ref: '#/components/schemas/Metadata'}
