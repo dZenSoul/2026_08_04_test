@@ -52,6 +52,7 @@ func main() {
 	}
 	users := repository.NewMySQLUserRepository(mysqlClient.DB())
 	teams := repository.NewMySQLTeamRepository(mysqlClient.DB())
+	tasks := repository.NewMySQLTaskRepository(mysqlClient.DB())
 	authService := service.NewAuthService(users, tokens)
 	emailSender, err := service.NewHTTPEmailSender(cfg.Email.URL, cfg.Email.Timeout, service.CircuitBreakerConfig{FailureThreshold: cfg.Email.FailureThreshold, ResetTimeout: cfg.Email.ResetTimeout})
 	if err != nil {
@@ -59,8 +60,10 @@ func main() {
 		os.Exit(1)
 	}
 	teamService := service.NewTeamService(teams, users, emailSender)
+	taskService := service.NewTaskService(tasks)
 	authEndpoints := handler.NewAuthEndpoints(authService)
 	teamEndpoints := handler.NewTeamEndpoints(teamService)
+	taskEndpoints := handler.NewTaskEndpoints(taskService)
 	anonymousLimiter := middleware.NewRateLimiter(cfg.Auth.AnonymousRateLimit, cfg.Auth.RateLimitWindow)
 	privateLimiter := middleware.NewRateLimiter(cfg.Auth.PrivateRateLimit, cfg.Auth.RateLimitWindow)
 	authEndpoints.Register = anonymousLimiter.ByIP(authEndpoints.Register)
@@ -68,9 +71,11 @@ func main() {
 	authEndpoints.Me = middleware.Authenticate(tokens)(privateLimiter.ByUserID(authEndpoints.Me))
 	teamEndpoints.Collection = middleware.Authenticate(tokens)(privateLimiter.ByUserID(teamEndpoints.Collection))
 	teamEndpoints.Invitation = middleware.Authenticate(tokens)(privateLimiter.ByUserID(teamEndpoints.Invitation))
+	taskEndpoints.Collection = middleware.Authenticate(tokens)(privateLimiter.ByUserID(taskEndpoints.Collection))
+	taskEndpoints.Item = middleware.Authenticate(tokens)(privateLimiter.ByUserID(taskEndpoints.Item))
 
 	application := middleware.Chain(
-		handler.NewRouterWithEndpoints(authEndpoints, teamEndpoints, map[string]handler.HealthChecker{
+		handler.NewRouterWithAllEndpoints(authEndpoints, teamEndpoints, taskEndpoints, map[string]handler.HealthChecker{
 			"mysql": mysqlClient,
 			"redis": redisClient,
 		}),

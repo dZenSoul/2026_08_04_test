@@ -20,3 +20,12 @@ type TeamRepository interface {
 	MemberRole(ctx context.Context, teamID, userID uint64) (domain.Role, error)
 	AddMember(ctx context.Context, member domain.TeamMember) error
 }
+
+// TaskRepository owns authorization-sensitive transactions so membership,
+// task updates and audit records cannot be changed between separate calls.
+type TaskRepository interface {
+	Create(ctx context.Context, actorID uint64, input domain.CreateTask) (domain.Task, error)
+	List(ctx context.Context, actorID uint64, filter domain.TaskFilter) (domain.TaskPage, error)
+	Update(ctx context.Context, actorID, taskID uint64, input domain.UpdateTask) (domain.Task, error)
+	History(ctx context.Context, actorID, taskID uint64, page, pageSize int) (domain.HistoryPage, error)
+}
