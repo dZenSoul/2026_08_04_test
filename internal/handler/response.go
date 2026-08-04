@@ -78,6 +78,14 @@ type HealthChecker interface {
 }
 
 func NewRouter(checkers ...map[string]HealthChecker) http.Handler {
+	return newRouter(AuthEndpoints{}, checkers...)
+}
+
+func NewRouterWithAuth(endpoints AuthEndpoints, checkers ...map[string]HealthChecker) http.Handler {
+	return newRouter(endpoints, checkers...)
+}
+
+func newRouter(endpoints AuthEndpoints, checkers ...map[string]HealthChecker) http.Handler {
 	router := &Router{mux: http.NewServeMux(), readiness: map[string]HealthChecker{}}
 	if len(checkers) > 0 {
 		router.readiness = checkers[0]
@@ -94,6 +102,15 @@ func NewRouter(checkers ...map[string]HealthChecker) http.Handler {
 	router.mux.HandleFunc("/api/v1/health/ready", router.getOnly(router.ready))
 	router.mux.HandleFunc("/livez", router.getOnly(router.liveness))
 	router.mux.HandleFunc("/readyz", router.getOnly(router.ready))
+	if endpoints.Register != nil {
+		router.mux.Handle("/api/v1/register", endpoints.Register)
+	}
+	if endpoints.Login != nil {
+		router.mux.Handle("/api/v1/login", endpoints.Login)
+	}
+	if endpoints.Me != nil {
+		router.mux.Handle("/api/v1/me", endpoints.Me)
+	}
 	router.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		WriteError(w, http.StatusNotFound, "not_found", "route not found")
 	})

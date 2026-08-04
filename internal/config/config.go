@@ -16,7 +16,16 @@ type Config struct {
 	Server ServerConfig `yaml:"server"`
 	MySQL  MySQLConfig  `yaml:"mysql"`
 	Redis  RedisConfig  `yaml:"redis"`
+	Auth   AuthConfig   `yaml:"auth"`
 	Log    LogConfig    `yaml:"log"`
+}
+
+type AuthConfig struct {
+	JWTSecret          string        `yaml:"jwt_secret"`
+	TokenTTL           time.Duration `yaml:"token_ttl"`
+	AnonymousRateLimit int           `yaml:"anonymous_rate_limit"`
+	PrivateRateLimit   int           `yaml:"private_rate_limit"`
+	RateLimitWindow    time.Duration `yaml:"rate_limit_window"`
 }
 
 type ServerConfig struct {
@@ -88,6 +97,11 @@ func applyEnvironment(cfg *Config) {
 	overrideDuration("APP_REDIS_READ_TIMEOUT", &cfg.Redis.ReadTimeout)
 	overrideDuration("APP_REDIS_WRITE_TIMEOUT", &cfg.Redis.WriteTimeout)
 	overrideDuration("APP_REDIS_PING_TIMEOUT", &cfg.Redis.PingTimeout)
+	overrideString("APP_AUTH_JWT_SECRET", &cfg.Auth.JWTSecret)
+	overrideDuration("APP_AUTH_TOKEN_TTL", &cfg.Auth.TokenTTL)
+	overrideInt("APP_AUTH_ANONYMOUS_RATE_LIMIT", &cfg.Auth.AnonymousRateLimit)
+	overrideInt("APP_AUTH_PRIVATE_RATE_LIMIT", &cfg.Auth.PrivateRateLimit)
+	overrideDuration("APP_AUTH_RATE_LIMIT_WINDOW", &cfg.Auth.RateLimitWindow)
 	overrideString("APP_LOG_LEVEL", &cfg.Log.Level)
 }
 
@@ -164,6 +178,21 @@ func (cfg Config) Validate() error {
 	}
 	if cfg.Redis.DialTimeout <= 0 || cfg.Redis.ReadTimeout <= 0 || cfg.Redis.WriteTimeout <= 0 || cfg.Redis.PingTimeout <= 0 {
 		problems = append(problems, "redis timeouts must be positive")
+	}
+	if len(strings.TrimSpace(cfg.Auth.JWTSecret)) < 32 {
+		problems = append(problems, "auth.jwt_secret must be at least 32 characters")
+	}
+	if cfg.Auth.TokenTTL <= 0 {
+		problems = append(problems, "auth.token_ttl must be positive")
+	}
+	if cfg.Auth.AnonymousRateLimit <= 0 {
+		problems = append(problems, "auth.anonymous_rate_limit must be positive")
+	}
+	if cfg.Auth.PrivateRateLimit <= 0 {
+		problems = append(problems, "auth.private_rate_limit must be positive")
+	}
+	if cfg.Auth.RateLimitWindow <= 0 {
+		problems = append(problems, "auth.rate_limit_window must be positive")
 	}
 	switch strings.ToLower(cfg.Log.Level) {
 	case "debug", "info", "warn", "error":

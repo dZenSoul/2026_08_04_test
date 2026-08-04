@@ -29,6 +29,12 @@ redis:
   read_timeout: 3s
   write_timeout: 3s
   ping_timeout: 3s
+auth:
+  jwt_secret: "a-test-secret-with-at-least-32-bytes"
+  token_ttl: 15m
+  anonymous_rate_limit: 20
+  private_rate_limit: 120
+  rate_limit_window: 1m
 log:
   level: info
 `
@@ -40,6 +46,7 @@ func TestLoadAndEnvironmentOverride(t *testing.T) {
 	t.Setenv("APP_LOG_LEVEL", "debug")
 	t.Setenv("APP_MYSQL_MAX_OPEN_CONNS", "50")
 	t.Setenv("APP_REDIS_DATABASE", "2")
+	t.Setenv("APP_AUTH_TOKEN_TTL", "30m")
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -56,6 +63,18 @@ func TestLoadAndEnvironmentOverride(t *testing.T) {
 	}
 	if cfg.MySQL.MaxOpenConns != 50 || cfg.Redis.Database != 2 {
 		t.Errorf("storage environment overrides were not applied: mysql=%d redis=%d", cfg.MySQL.MaxOpenConns, cfg.Redis.Database)
+	}
+	if cfg.Auth.TokenTTL != 30*time.Minute {
+		t.Errorf("auth token TTL = %v, want 30m", cfg.Auth.TokenTTL)
+	}
+}
+
+func TestLoadRejectsUnsafeAuthenticationConfig(t *testing.T) {
+	path := writeConfig(t, strings.Replace(validYAML, `jwt_secret: "a-test-secret-with-at-least-32-bytes"`, `jwt_secret: "short"`, 1))
+
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "auth.jwt_secret must be at least 32 characters") {
+		t.Fatalf("Load() error = %v, want JWT secret error", err)
 	}
 }
 

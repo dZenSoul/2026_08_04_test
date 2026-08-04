@@ -14,6 +14,8 @@ import (
 	"github.com/dzensoul/taskservice/internal/config"
 	"github.com/dzensoul/taskservice/internal/handler"
 	"github.com/dzensoul/taskservice/internal/middleware"
+	"github.com/dzensoul/taskservice/internal/repository"
+	"github.com/dzensoul/taskservice/internal/service"
 	mysqlstore "github.com/dzensoul/taskservice/internal/storage/mysql"
 	redisstore "github.com/dzensoul/taskservice/internal/storage/redis"
 )
@@ -43,9 +45,22 @@ func main() {
 		os.Exit(1)
 	}
 	defer redisClient.Close()
+	tokens, err := service.NewTokenManager(cfg.Auth.JWTSecret, cfg.Auth.TokenTTL)
+	if err != nil {
+		logger.Error("authentication initialization failed", "error", err)
+		os.Exit(1)
+	}
+	users := repository.NewMySQLUserRepository(mysqlClient.DB())
+	authService := service.NewAuthService(users, tokens)
+	authEndpoints := handler.NewAuthEndpoints(authService)
+	anonymousLimiter := middleware.NewRateLimiter(cfg.Auth.AnonymousRateLimit, cfg.Auth.RateLimitWindow)
+	privateLimiter := middleware.NewRateLimiter(cfg.Auth.PrivateRateLimit, cfg.Auth.RateLimitWindow)
+	authEndpoints.Register = anonymousLimiter.ByIP(authEndpoints.Register)
+	authEndpoints.Login = anonymousLimiter.ByIP(authEndpoints.Login)
+	authEndpoints.Me = middleware.Authenticate(tokens)(privateLimiter.ByUserID(authEndpoints.Me))
 
 	application := middleware.Chain(
-		handler.NewRouter(map[string]handler.HealthChecker{
+		handler.NewRouterWithAuth(authEndpoints, map[string]handler.HealthChecker{
 			"mysql": mysqlClient,
 			"redis": redisClient,
 		}),
